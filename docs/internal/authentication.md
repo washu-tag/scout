@@ -82,6 +82,7 @@ Add this middleware stack to any new service ingress to enable authentication wi
 `oauth2-proxy-error` rewrites every 401 on the route, including the service's own, and serving that sign-in page deletes the user's oauth2-proxy session, logging them out of all of Scout. If a service's frontend handles its own 401s, put those API paths on a separate Ingress with `oauth2-proxy-auth` only:
 
 - MinIO console: `/api/` (the UI reads the JSON 401 to detect a lapsed login)
+- Grafana: `/api/`, `/apis/`; Superset: `/api/`, `/superset/explore_json/`; Temporal: `/api/`, `/auth/refresh` (an app page that is still open after its app login ended keeps sending requests, which must not end the Scout sign-in)
 - Open WebUI: `/api/`, `/ollama/`, `/openai/`, `/cache/` (the UI re-runs the OAuth login when its JWT is rejected)
 
 ## Components

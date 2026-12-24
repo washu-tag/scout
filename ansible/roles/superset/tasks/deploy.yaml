@@ -124,6 +124,9 @@
   vars:
     required_middleware: security-headers-app-csp
 
+- name: Route Superset's background requests
+  ansible.builtin.include_tasks: api_ingress.yaml
+
 - name: Mirror Traefik TLS cert into the Superset namespace as a CA bundle
   when: superset_trust_traefik_ca | bool
   ansible.builtin.include_role:
