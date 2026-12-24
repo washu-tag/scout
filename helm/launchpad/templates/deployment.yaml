@@ -70,6 +70,30 @@ spec:
               value: {{ .Values.auth.oauth2ProxySignOutUrl | quote }}
             {{- end }}
             {{- end }}
+            {{- if include "launchpad.clearAppLogins" . }}
+            - name: LAUNCHPAD_CLEAR_APP_LOGINS
+              value: 'true'
+            {{- end }}
+            {{- with .Values.auth.edgeUserHeader }}
+            - name: LAUNCHPAD_EDGE_USER_HEADER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.auth.jupyterHubs }}
+            - name: LAUNCHPAD_JUPYTER_HUBS
+              value: {{ include "launchpad.jupyterHubs" . | quote }}
+            {{- end }}
+            {{- if .Values.auth.appCookies }}
+            - name: LAUNCHPAD_APP_COOKIES
+              value: {{ include "launchpad.appCookies" . | quote }}
+            {{- end }}
+            {{- with .Values.auth.clearHosts }}
+            - name: LAUNCHPAD_CLEAR_HOSTS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.auth.clearMarkersSince }}
+            - name: LAUNCHPAD_CLEAR_MARKERS_SINCE
+              value: {{ . | quote }}
+            {{- end }}
             - name: LAUNCHPAD_CATALOG_DIRS
               value: "/app/config/catalog{{ if .Values.catalog.discovery.enabled }}:/app/config/discovered{{ end }}"
             {{- with include "launchpad.checkedName" (list .Values.productName "productName") }}

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { expiredAlbCookies } from '@/lib/clearLogin';
+import { clearsAppLogins } from '@/lib/clearMarker';
 
 // Hands the client the oauth2-proxy (ingress) sign-out URL so the account menu can
 // redirect there after next-auth has cleared its own session.
@@ -9,5 +11,11 @@ import { NextResponse } from 'next/server';
 // is httpOnly, only that handler can expire it. Living here keeps next-auth's
 // signout intact, so the launchpad logout actually clears the next-auth cookie.
 export async function POST() {
-  return NextResponse.json({ redirectUrl: process.env.OAUTH2_PROXY_SIGN_OUT_URL || null });
+  const response = NextResponse.json({
+    redirectUrl: process.env.OAUTH2_PROXY_SIGN_OUT_URL || null,
+  });
+  if (clearsAppLogins()) {
+    for (const cookie of expiredAlbCookies()) response.headers.append('Set-Cookie', cookie);
+  }
+  return response;
 }

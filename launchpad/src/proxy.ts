@@ -10,6 +10,7 @@ export function proxy(request: NextRequest) {
     nonce,
     host,
     dev: process.env.NODE_ENV === 'development',
+    clearsAppLogins: process.env.LAUNCHPAD_CLEAR_APP_LOGINS === 'true',
   });
   const headers = new Headers(request.headers);
   headers.set('x-nonce', nonce);
@@ -19,11 +20,12 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
-// API routes return JSON, and /open only redirects.
+// API routes return JSON, /open only redirects, and /.scout sets a policy of its own.
 export const config = {
   matcher: [
     {
-      source: '/((?!api/|open/|_next/static|_next/image|favicon\\.ico|scout\\.svg|scout\\.png).*)',
+      source:
+        '/((?!api/|open/|\\.scout/|_next/static|_next/image|favicon\\.ico|scout\\.svg|scout\\.png).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

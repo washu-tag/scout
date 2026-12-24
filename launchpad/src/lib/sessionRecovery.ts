@@ -12,14 +12,19 @@ import { REAUTH_REQUIRED } from './keycloakToken';
  *   arrived: the first time the tab is seen, or the page back from the edge's sign-in. They are at
  *   the screen and the edge has just let them through, so Keycloak's session usually lives and the
  *   launchpad's own sign-in passes without a page; asking would only add a click.
+ * - `sign-out`: the edge and the launchpad have different users (409). Both sign-ins end, so
+ *   nobody works half as one user and half as another.
  */
-export type SessionRecovery = 'none' | 'reload' | 'ask' | 'sign-in';
+export type SessionRecovery = 'none' | 'reload' | 'ask' | 'sign-in' | 'sign-out';
+
+export const USER_MISMATCH = 409;
 
 export function sessionRecovery(
   response: Pick<Response, 'status' | 'type'>,
   justArrived = false,
 ): SessionRecovery {
   if (response.status === 401) return 'reload';
+  if (response.status === USER_MISMATCH) return 'sign-out';
   if (response.status === REAUTH_REQUIRED && justArrived) return 'sign-in';
   if (response.type === 'opaqueredirect' || response.status === REAUTH_REQUIRED) return 'ask';
   return 'none';

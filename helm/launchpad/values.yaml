@@ -268,6 +268,24 @@ auth:
   # lifetime so the cookie can't outlive the refresh token it carries (8h).
   sessionMaxAge: 28800
   oauth2ProxySignOutUrl: 'https://launchpad.example.com/oauth2/sign_out'
+  # Removes each app's own login before a user signs in, so that an app never opens as the
+  # browser's previous user (ADR 0051). Needs edgeUserHeader, and an edge that sends
+  # /.scout/clear-login of every app host to the launchpad: no app opens on a host without it.
+  clearAppLogins: false
+  # Request header with the user the edge signed in: X-Auth-Request-Preferred-Username behind
+  # oauth2-proxy, x-amzn-oidc-identity behind an AWS load balancer.
+  edgeUserHeader: ''
+  # JupyterHubs whose logins to remove. userHosts: every user has a host of their own.
+  # - {host: jupyter.example.com, basePath: /, userHosts: true}
+  jupyterHubs: []
+  # Login cookies on a path of their own, which the browser does not send to the clear route.
+  # - {host: chat.example.com, name: refresh_token, path: /api/v1/auths}
+  appCookies: []
+  # App hosts to clear that have no tile.
+  clearHosts: []
+  # Set to the current time, such as "2027-01-15T14:30:00Z", when clearing is turned on again
+  # after a time without it. Browsers that were last cleared before then are cleared in full.
+  clearMarkersSince: ''
 
 # Additional environment variables
 env: []

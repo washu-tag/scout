@@ -1,0 +1,8 @@
+{
+  "jupyterHubs": [
+    { "host": "jupyter.scout.test", "basePath": "/", "userHosts": true },
+    { "host": "notebooks.scout.test", "basePath": "/hub-b", "userHosts": false }
+  ],
+  "appCookies": [{ "host": "chat.scout.test", "name": "refresh_token", "path": "/api/v1/auths" }],
+  "clearHosts": ["reports.scout.test"]
+}
