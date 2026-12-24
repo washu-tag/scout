@@ -9,9 +9,6 @@
 app host therefore moves once to a new Application Load Balancer (ALB), with a short interruption. Is that acceptable
 for every AWS site?
 
-**Before acceptance:** a test on EKS Auto Mode must show that the clear route comes before the app's own rules ("Rule
-order" in section "The clear route").
-
 ## Context
 
 A user signs in to Scout through Keycloak. The **Scout sign-in** is the session that starts then. The **launchpad** is
@@ -89,10 +86,11 @@ per user. Its priority is above `open-in-launchpad`, the Traefik route that send
   - On standard EKS, that annotation puts the Ingresses of Keycloak, Superset and the launchpad on one shared ALB today.
     Temporal has its own ALB. The annotation gets one value per app host instead, which moves each app host once to a
     new ALB.
-- **Rule order.** The clear route must come before the app's own rules, through a lower
-  `alb.ingress.kubernetes.io/group.order`. The open source AWS Load Balancer Controller documents this annotation; the
-  EKS Auto Mode documentation does not mention it. In the wrong order, every clear fails, and the launchpad opens no app
-  that is not on a clean host. Clearing stays off on AWS until a test on EKS Auto Mode has shown the order.
+- **Rule order.** The clear route must come before the app's own rules. The launchpad's Ingress for the clear route
+  therefore sets a lower `alb.ingress.kubernetes.io/group.order` than the app's Ingress. The EKS Auto Mode documentation
+  does not mention this annotation, but a test on EKS Auto Mode showed that the ALB follows the annotation, also for
+  Ingresses of two namespaces. Without the annotation, the app's rule can come first. Then every clear fails, and the
+  launchpad opens no app that is not on a clean host.
 - **ALB cookies.** The ALB keeps a login per host in the cookies `AWSELBAuthSessionCookie-0` to `-3`. The answer expires
   all four on the app host.
 - **Cluster policies.** A site whose policy selects public Ingresses by the name of their IngressClass must add each new
@@ -225,8 +223,9 @@ whenever the clear marker is lost.
 - The launchpad's page may now send requests to all Scout hosts. ADR 0042 allowed only the launchpad's own host.
 - An automatic test with two users in one browser will cover each app: Sign out, an expired sign-in, and a browser
   restart. The test will also run when an app version changes.
-- On AWS nothing is tested yet: the ALB groups, the rule order, the ALB cookies and the redirect need a test on a real
-  ALB before the rollout.
+- On AWS, only the ALB group and the rule order are tested, over HTTP and without a login. HTTPS, the OIDC login on the
+  app's Ingress, the ALB cookies and the redirect need a test on a real ALB. Clearing stays off on AWS until that test
+  has passed.
 - Not covered:
   - a change of a user's groups or roles while the user is signed in. An app that reads them only at its own sign-in
     keeps the old ones until its app login is cleared or expires;
