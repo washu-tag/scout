@@ -189,7 +189,9 @@ launchpad therefore also clears the login of the last user in the clear marker, 
 according to a launchpad setting. When that clear fails, the marker keeps the earlier user's name, and the launchpad
 does not open JupyterHub until a clear succeeds or the 14 days of that login have passed. The host and cookie name
 follow JupyterHub's own rule (its default `subdomain_hook`). A test must cover a username with `.`, `_` and `@`. The
-clear does not call JupyterHub, so a running notebook server keeps running.
+launchpad opens a host per user only for the user whose name that host carries. For another user's host, the launchpad
+shows a message and does not open the host, because the launchpad cannot name the login cookie of that host. The clear
+does not call JupyterHub, so a running notebook server keeps running.
 
 A **Pluggable App** (an app that a site installs separately) is covered through its tile in the launchpad when its app
 login is in cookies with `Path=/` or in the browser storage. A login cookie with another path must be named in the
@@ -213,7 +215,7 @@ launchpad setting. On AWS, a Pluggable App also needs its ALB group with a clear
 | Case | On-prem | AWS |
 |---|---|---|
 | First install | The clear route and the launchpad are installed together. | Each app host has its ALB group from the start. |
-| Existing site | First the routes for background requests, the launchpad version with clearing off, and the clear route. Then clearing is turned on. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. The move to a new ALB interrupts that app for a short time. Then clearing is turned on. |
+| Existing site | One upgrade installs the routes for background requests, the launchpad version and the clear route, and turns clearing on. A site can instead keep clearing off in that upgrade and turn clearing on later. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. The move to a new ALB interrupts that app for a short time. Then clearing is turned on. |
 | Rollback | A launchpad setting turns clearing off. The launchpad then deletes the clear marker, so the next activation starts with a full clear. The new routes can stay, because they work without clearing. | The same. The ALB groups stay. |
 
 When clearing is turned on, each user signs in to each app once more, without a password. The first clear also removes
