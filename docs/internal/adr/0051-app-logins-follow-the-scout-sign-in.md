@@ -232,7 +232,9 @@ whenever the clear marker is lost.
   clear, each app signs the user in again when the user opens the app.
 - The launchpad's page may now send requests to all Scout hosts. ADR 0042 allowed only the launchpad's own host.
 - An automatic test with two users in one browser will cover each app: Sign out, an expired sign-in, and a browser
-  restart. The test will also run when an app version changes.
+  restart. The test will also run when an app version changes. For Temporal, XNAT and Data Explorer, the test is not
+  automatic yet: a person runs the test on a test installation, and a version change of these apps does not start the
+  test.
 - On AWS, only the ALB group and the rule order are tested, over HTTP and without a login. HTTPS, the OIDC login on the
   app's Ingress, the ALB cookies and the redirect need a test on a real ALB. Clearing stays off on AWS until that test
   has passed.
