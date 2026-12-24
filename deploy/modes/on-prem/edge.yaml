@@ -1,6 +1,7 @@
 # on-prem ingress/auth edge: the oauth2-proxy Traefik forwardAuth Middlewares and the
 # launchpad deep-link route (Traefik CRDs an aws cluster has no controller for).
-# dependsOn oauth2-proxy since the Middlewares route to its Service.
+# dependsOn oauth2-proxy since the Middlewares route to its Service, and the foundations
+# since they own the namespaces of the apps' background routes.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -21,3 +22,5 @@ spec:
         name: cluster-vars
   dependsOn:
     - name: oauth2-proxy
+    - name: scout-analytics-foundation
+    - name: scout-extractor-foundation

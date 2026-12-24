@@ -1,0 +1,32 @@
+---
+- name: Set up the stand-ins ({{ case.role }})
+  ansible.builtin.include_tasks: fake-cluster.yaml
+  vars:
+    _cluster: "{{ {'objects': {case.key: {'kind': 'Ingress'}} if case.absent | default(false) else {}} }}"
+
+- name: Apply the role's Ingress twice ({{ case.role }})
+  ansible.builtin.include_role:
+    name: '{{ playbook_dir }}/../../../roles/{{ case.role }}'
+    tasks_from: api_ingress
+    apply:
+      environment:
+        FAKE_K8S: '{{ _fake_k8s.path }}'
+  vars:
+    temporal_oidc_enabled: '{{ (case.vars | default({})).temporal_oidc_enabled | default(true) }}'
+  loop: [1, 2]
+
+- name: Require the Ingress that the app needs ({{ case.role }})
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - (_ingress is none) == (case.absent | default(false))
+      - _ingress is none or _rule.host == case.role ~ '.scout.example.com'
+      - _ingress is none or _rule.http.paths | map(attribute='path') | list == case.paths
+      - _ingress is none or _rule.http.paths | map(attribute='pathType') | unique | list == ['Prefix']
+      - _ingress is none or _rule.http.paths | map(attribute='backend.service') | unique | list == [case.service]
+      - _ingress is none or _ingress.spec.ingressClassName == 'traefik'
+      - _ingress is none or _middlewares == ['kube-system-oauth2-proxy-auth@kubernetescrd', 'kube-system-' ~ case.headers ~ '@kubernetescrd']
+  vars:
+    _ingress: "{{ (lookup('file', _fake_k8s.path) | from_json).objects.get(case.key) }}"
+    _rule: '{{ _ingress.spec.rules | first }}'
+    _middlewares: "{{ _ingress.metadata.annotations['traefik.ingress.kubernetes.io/router.middlewares'] | regex_replace('\\s', '') | split(',') }}"

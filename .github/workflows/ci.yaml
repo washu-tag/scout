@@ -490,6 +490,7 @@ jobs:
           ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml
           ansible-playbook -i localhost, tests/unit/roles/site-names.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
+          ansible-playbook -i localhost, tests/unit/roles/app-api-ingress.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-api.yaml
@@ -1588,7 +1589,7 @@ jobs:
           export KEYCLOAK_ADMIN_PASSWORD=$(yq '.k3s_cluster.vars.keycloak_bootstrap_admin_password' ../../ansible/inventory.yaml)
           npm ci
           npm run test:unit
-          specs=(authorization.spec.ts browser-restart.spec.ts)
+          specs=(authorization.spec.ts browser-restart.spec.ts app-api-routes.spec.ts)
           if [ "$SIDE" = analytics ]; then specs+=(owui-iframe-seed.spec.ts); fi
           npx playwright test "${specs[@]}"
       - name: 'Auth playwright report'

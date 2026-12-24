@@ -124,6 +124,9 @@
   vars:
     required_middleware: security-headers-app-csp
 
+- name: Route Superset's background requests
+  ansible.builtin.include_tasks: api_ingress.yaml
+
 - name: Parse Superset Helm values
   ansible.builtin.set_fact:
     superset_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"

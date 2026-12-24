@@ -1,0 +1,48 @@
+---
+# Run from ansible/ with ANSIBLE_COLLECTIONS_PATH=tests/unit/collections, so that
+# kubernetes.core is the stand-in collection.
+- name: Verify the Ingresses for the apps' background requests
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    server_hostname: scout.example.com
+    grafana_namespace: monitoring
+    superset_namespace: analytics
+    scout_extractor_namespace: extractor
+  tasks:
+    - name: Apply each role's Ingress to a cluster without it and to one with it
+      ansible.builtin.include_tasks: app-api-ingress-case.yaml
+      loop:
+        - role: grafana
+          key: Ingress/monitoring/grafana-api
+          paths: [/api/, /apis/]
+          service: { name: grafana, port: { number: 80 } }
+          headers: security-headers
+        - role: superset
+          key: Ingress/analytics/superset-api
+          paths: [/api/, /superset/explore_json/]
+          service: { name: superset, port: { number: 8088 } }
+          headers: security-headers-app-csp
+        - role: temporal
+          key: Ingress/extractor/temporal-web-api
+          vars: { temporal_oidc_enabled: true }
+          paths: [/api/, /auth/refresh]
+          service: { name: temporal-web, port: { number: 8080 } }
+          headers: security-headers
+        - role: temporal
+          key: Ingress/extractor/temporal-web-api
+          vars: { temporal_oidc_enabled: false }
+          absent: true
+      loop_control:
+        loop_var: case
+        label: '{{ case.role }} {{ case.vars | default({}) }}'
+
+    - name: Require each role to apply its Ingress before the app's Helm release
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _tasks.index('api_ingress.yaml') < _tasks.index('deploy_helm_chart')
+      vars:
+        _tasks: "{{ lookup('file', playbook_dir ~ '/../../../roles/' ~ item ~ '/tasks/deploy.yaml') }}"
+      loop: [grafana, superset, temporal]
