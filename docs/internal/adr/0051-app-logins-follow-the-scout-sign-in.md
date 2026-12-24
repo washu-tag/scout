@@ -5,16 +5,12 @@
 **Decision Owner:** TAG Team
 **Amends:** ADRs 0035 and 0042, each with a note that names ADR 0051
 
-**Open question:** On AWS, each app host needs its own ALB group (section "The clear route"). On an existing site, each
-app host therefore moves once to a new Application Load Balancer (ALB), with a short interruption. Is that acceptable
-for every AWS site?
-
 ## Context
 
 A user signs in to Scout through Keycloak. The **Scout sign-in** is the session that starts then. The **launchpad** is
 Scout's start page and shows the apps inside frames (ADR 0042). The **edge** is the proxy in front of Scout that checks
-every browser request: Traefik with oauth2-proxy on-prem, an ALB on AWS. The edge and the launchpad each keep a session
-of their own.
+every browser request: Traefik with oauth2-proxy on-prem, an Application Load Balancer (ALB) on AWS. The edge and the
+launchpad each keep a session of their own.
 
 Behind the edge, most apps also keep an **app login**, usually in a cookie on the app's host (ADR 0003). Each app sets
 its own lifetime for its app login, so an app login can stay in the browser after its Scout sign-in has ended. Scout
@@ -206,7 +202,7 @@ the redirect.
 | Case | On-prem | AWS |
 |---|---|---|
 | First install | The clear route and the launchpad are installed together. | Each app host has its ALB group from the start. |
-| Existing site | First the `/api/` routes, the launchpad version with clearing off, and the clear route. Then clearing is turned on. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. Then clearing is turned on. |
+| Existing site | First the `/api/` routes, the launchpad version with clearing off, and the clear route. Then clearing is turned on. | First the launchpad version with clearing off. Then, one app at a time, the ALB group, the clear route and the redirect. The move to a new ALB interrupts that app for a short time. Then clearing is turned on. |
 | Rollback | A launchpad setting turns clearing off. The launchpad then deletes the clear marker, so the next activation starts with a full clear. The new routes can stay, because they work without clearing. | The same. The ALB groups stay. |
 
 When clearing is turned on, each user signs in to each app once more, without a password. The first clear also removes
