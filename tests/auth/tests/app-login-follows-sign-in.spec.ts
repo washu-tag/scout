@@ -248,24 +248,33 @@ test.describe('App logins follow the Scout sign-in', () => {
     context,
   }) => {
     test.skip(!deployed.includes('jupyter'), 'JupyterHub is not deployed');
+    // A pod that starts or stops on the browser's own machine cuts off the browser's open requests.
+    const cutOff = (error: Error) => {
+      if (!error.message.includes('Failed to fetch')) throw error;
+      return 'cut off' as const;
+    };
     const server = () =>
-      appFrame(page, 'jupyter')!.evaluate(async () => {
-        const xsrf = document.cookie.match(/(?:^|; )_xsrf=([^;]+)/)?.[1] ?? '';
-        const answer = await fetch('/hub/api/user', { headers: { 'X-XSRFToken': xsrf } });
-        return (await answer.json()).servers?.['']?.ready ?? false;
-      });
-    const ownServer = (method: 'POST' | 'DELETE') =>
-      appFrame(page, 'jupyter')!.evaluate(
-        async ([method, username]) => {
+      appFrame(page, 'jupyter')!
+        .evaluate(async () => {
           const xsrf = document.cookie.match(/(?:^|; )_xsrf=([^;]+)/)?.[1] ?? '';
-          const url = `/hub/api/users/${username}/server`;
-          return (await fetch(url, { method, headers: { 'X-XSRFToken': xsrf } })).status;
-        },
-        [method, admin.username],
-      );
+          const answer = await fetch('/hub/api/user', { headers: { 'X-XSRFToken': xsrf } });
+          return (await answer.json()).servers?.['']?.ready ?? false;
+        })
+        .catch(cutOff);
+    const ownServer = (method: 'POST' | 'DELETE') =>
+      appFrame(page, 'jupyter')!
+        .evaluate(
+          async ([method, username]) => {
+            const xsrf = document.cookie.match(/(?:^|; )_xsrf=([^;]+)/)?.[1] ?? '';
+            const url = `/hub/api/users/${username}/server`;
+            return (await fetch(url, { method, headers: { 'X-XSRFToken': xsrf } })).status;
+          },
+          [method, admin.username],
+        )
+        .catch(cutOff);
     await signIn(page, admin);
     await appShows(page, 'jupyter', admin.username);
-    expect([201, 202, 400]).toContain(await ownServer('POST'));
+    expect([201, 202, 400, 'cut off']).toContain(await ownServer('POST'));
     await expect.poll(server, { timeout: 150_000, message: 'the server starts' }).toBe(true);
 
     await signOut(page);
@@ -288,6 +297,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     await signIn(page, admin);
     await appShows(page, 'jupyter', admin.username);
     expect(await server()).toBe(true);
-    expect([202, 204]).toContain(await ownServer('DELETE'));
+    expect([202, 204, 'cut off']).toContain(await ownServer('DELETE'));
+    await expect.poll(server, { timeout: 60_000, message: 'the server stops' }).toBe(false);
   });
 });
