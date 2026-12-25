@@ -102,6 +102,11 @@ vulnerabilities:
       - opt/hive/lib/jetty-security-9.4.57.v20241219.jar
     expired_at: 2027-01-31
     statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-12860 # bcprov-jdk18on 1.78.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/bcprov-jdk18on-1.78.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
   - id: CVE-2026-13506 # bcprov-jdk18on 1.78.1
     paths:
       - opt/hadoop/share/hadoop/common/lib/bcprov-jdk18on-1.78.1.jar
