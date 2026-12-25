@@ -30,6 +30,10 @@ jupyter_singleuser_storage_class: ''
 # Example: openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
 jupyter_metrics_api_token: ''
 
+# On envs where Traefik serves a self-signed cert (CI), JupyterHub needs to trust
+# it to reach Keycloak over HTTPS. Off on envs with public certs.
+jupyter_trust_traefik_ca: false
+
 # PrePuller configuration
 jupyter_prepuller_continuous: false
 

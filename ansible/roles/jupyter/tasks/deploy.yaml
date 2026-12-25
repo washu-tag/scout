@@ -318,6 +318,15 @@
       remoteEntry.js: remoteEntry.js
       frame-location.js: frame-location.js
 
+- name: Mirror Traefik TLS cert into the Jupyter namespace as a CA bundle
+  when: jupyter_trust_traefik_ca | bool
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: traefik_ca_secret
+  vars:
+    traefik_ca_secret_name: jupyter-trusted-ca
+    traefik_ca_secret_namespace: '{{ jupyter_namespace }}'
+
 - name: Parse Helm values
   no_log: true
   ansible.builtin.set_fact:

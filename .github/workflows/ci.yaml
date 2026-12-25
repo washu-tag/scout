@@ -485,6 +485,7 @@ jobs:
           cd ansible
           ansible-playbook -i localhost, tests/unit/roles/grafana-ca.yaml
           ansible-playbook -i tests/unit/roles/grafana-ca-inventory.yaml tests/unit/roles/grafana-ca.yaml
+          ansible-playbook -i localhost, tests/unit/roles/jupyter-trusted-ca.yaml
           ansible-playbook -i localhost, tests/unit/roles/ollama-model-storage.yaml
           ansible-playbook -i localhost, tests/unit/roles/squid-config.yaml
           ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml

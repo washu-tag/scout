@@ -1,0 +1,43 @@
+---
+- name: Stand in for the cluster's server node
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add a local server node
+      ansible.builtin.add_host:
+        name: jupyter-ca-server
+        groups: [server, k3s_cluster]
+        ansible_connection: local
+        external_url: scout.example.com
+
+- name: Verify which certificate JupyterHub trusts when it calls Keycloak
+  hosts: jupyter-ca-server
+  gather_facts: false
+  vars_files:
+    - ../../../group_vars/all/versions.yaml
+    - ../../../roles/scout_common/defaults/main.yaml
+    - ../../../roles/jupyter/defaults/main.yaml
+  vars:
+    keycloak_jupyterhub_client_secret: example
+    scout_knowledge_notebook_skill_files: []
+    _hub: "{{ (lookup('template', '../../../roles/jupyter/templates/values.yaml.j2') | from_yaml).hub }}"
+  tasks:
+    - name: Require the public CAs by default
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - "'http_request_kwargs' not in _hub.config.GenericOAuthenticator"
+          - "'jupyter-trusted-ca' not in _hub.extraVolumes | map(attribute='name')"
+          - "'jupyter-trusted-ca' not in _hub.extraVolumeMounts | map(attribute='name')"
+
+    - name: Require the mounted certificate when JupyterHub trusts Traefik's
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _hub.config.GenericOAuthenticator.http_request_kwargs.ca_certs == _mount.mountPath ~ '/ca.crt'
+          - _mount.readOnly
+          - _volume.secret.secretName == 'jupyter-trusted-ca'
+      vars:
+        jupyter_trust_traefik_ca: true
+        _mount: "{{ _hub.extraVolumeMounts | selectattr('name', 'eq', 'jupyter-trusted-ca') | first }}"
+        _volume: "{{ _hub.extraVolumes | selectattr('name', 'eq', 'jupyter-trusted-ca') | first }}"
