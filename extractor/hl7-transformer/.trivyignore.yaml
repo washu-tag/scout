@@ -138,6 +138,15 @@ vulnerabilities:
       The worker only decompresses its own shuffle blocks and the Parquet files
       in Scout's MinIO buckets, so malformed input requires lake write access.
       Remove when Spark bundles snappy-java >=1.1.10.9.
+  - id: CVE-2026-93452
+    paths:
+      - opt/spark/jars/snappy-java-1.1.10.8.jar
+    expired_at: 2027-01-31
+    statement: >-
+      Snappy.compress(ByteBuffer, ByteBuffer) in the snappy-java that Spark
+      bundles can overflow a destination buffer that is too small. Parquet, its
+      caller in Spark, always allocates Snappy.maxCompressedLength.
+      Remove when Spark bundles snappy-java >=1.1.10.9.
   - id: CVE-2026-108106
     paths:
       - opt/spark/jars/snappy-java-1.1.10.8.jar

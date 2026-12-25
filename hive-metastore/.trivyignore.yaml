@@ -323,6 +323,11 @@ vulnerabilities:
       - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-ssl-ocsp-4.1.100.Final.jar
     expired_at: 2027-01-31
     statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-59282 # spring-beans 5.3.39
+    paths:
+      - opt/hive/lib/spring-beans-5.3.39.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
   - id: CVE-2026-59901 # netty-codec 4.1.100.Final
     paths:
       - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-4.1.100.Final.jar
@@ -402,6 +407,12 @@ vulnerabilities:
     expired_at: 2027-01-31
     statement: Fixed only by a new apache/hive tag.
   - id: CVE-2026-93451 # snappy-java 1.1.10.4
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/snappy-java-1.1.10.4.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/snappy-java-1.1.10.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-93452 # snappy-java 1.1.10.4
     paths:
       - opt/hadoop/share/hadoop/common/lib/snappy-java-1.1.10.4.jar
       - opt/hadoop/share/hadoop/hdfs/lib/snappy-java-1.1.10.4.jar
