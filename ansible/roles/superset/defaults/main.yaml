@@ -19,6 +19,10 @@ superset_image_tag: 5.0.0-ca.2
 superset_init_image_repository: apache/superset
 superset_init_image_tag: dockerize
 
+# On envs where Traefik serves a self-signed cert (CI), Superset needs to trust
+# it to reach Keycloak over HTTPS. Off on envs with public certs.
+superset_trust_traefik_ca: false
+
 # Branding
 superset_app_name: Scout Analytics
 superset_logo_width: 200

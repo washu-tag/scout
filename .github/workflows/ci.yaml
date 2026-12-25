@@ -490,6 +490,7 @@ jobs:
           ansible-playbook -i localhost, tests/unit/roles/squid-config.yaml
           ansible-playbook -i localhost, tests/unit/roles/staging-guard.yaml
           ansible-playbook -i localhost, tests/unit/roles/site-names.yaml
+          ansible-playbook -i localhost, tests/unit/roles/superset-trusted-ca.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/app-api-ingress.yaml
           ansible-playbook -i localhost, tests/unit/roles/launchpad-clear-app-logins.yaml
