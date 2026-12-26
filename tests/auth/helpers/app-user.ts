@@ -7,6 +7,7 @@ interface Answer {
   result?: { username?: string };
   login?: string;
   name?: string;
+  username?: string;
   email?: string;
   accessToken?: string;
 }
@@ -15,8 +16,8 @@ interface App {
   /** The page that openApp loads. */
   path: string;
   /** What the signed-in app is asked, from inside its frame: an API path or a localStorage key. */
-  source: { api: string } | { storage: string };
-  /** The username in that source's JSON. */
+  source: { api: string; plainText?: boolean } | { storage: string };
+  /** The username in that source's JSON; plain text arrives as `name`. */
   username: (
     answer: Answer,
     page: Page,
@@ -56,6 +57,18 @@ const APPS: Record<string, App> = {
       return token && new KeycloakAdmin().getUsername(claims(token).sub);
     },
     signInButton: /SSO/,
+  },
+  // Answers the XNAT login, in which the openid plugin replaces some characters of the username.
+  // A visitor without a login gets the login page, with status 200.
+  xnat: {
+    path: '/',
+    source: { api: '/xapi/users/username', plainText: true },
+    username: ({ name }) => name?.trim().match(/^[\w'.-]+$/)?.[0],
+  },
+  'data-explorer': {
+    path: '/',
+    source: { api: '/api/me' },
+    username: (me) => me.username,
   },
 };
 
@@ -118,24 +131,29 @@ export async function readUser(
     return { nobody: 'on the login page' };
   }
   const answer = await frame
-    .evaluate(async (source): Promise<{ json: string } | { nobody: string }> => {
+    .evaluate(async (source): Promise<{ text: string } | { nobody: string }> => {
       if ('storage' in source) {
         const item = localStorage.getItem(source.storage);
         return item === null
           ? { nobody: `no ${source.storage} in the browser storage` }
-          : { json: item };
+          : { text: item };
       }
       // JupyterHub refuses a cookie login without this header.
       const xsrf = document.cookie.match(/(?:^|; )_xsrf=([^;]+)/)?.[1];
       const response = await fetch(source.api, { headers: xsrf ? { 'X-XSRFToken': xsrf } : {} });
       return response.ok
-        ? { json: await response.text() }
+        ? { text: await response.text() }
         : { nobody: `HTTP ${response.status} from ${source.api}` };
     }, source)
     // A sign-in redirect replaces the frame's page and cuts the evaluation off.
     .catch((error: Error) => ({ nobody: `cut off: ${error.message}` }));
   if ('nobody' in answer) return answer;
-  const user = await username(JSON.parse(answer.json), page, app);
+  const plainText = 'api' in source && source.plainText;
+  const user = await username(
+    plainText ? { name: answer.text } : JSON.parse(answer.text),
+    page,
+    app,
+  );
   return user ? { user } : { nobody: 'the answer names no user' };
 }
 

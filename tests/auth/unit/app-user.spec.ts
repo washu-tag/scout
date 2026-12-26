@@ -9,6 +9,7 @@ interface Shown {
   url: string;
   status?: number;
   body?: unknown;
+  text?: string;
   cookie?: string;
   storage?: Record<string, string>;
   cookies?: { name: string; value: string }[];
@@ -32,7 +33,9 @@ function pageWith(shown: Shown) {
         localStorage: { getItem: (key: string) => shown.storage?.[key] ?? null },
         fetch: async (url: string, init: { headers: Record<string, string> }) => {
           asked.push({ url, headers: init.headers });
-          return new Response(JSON.stringify(shown.body), { status: shown.status ?? 200 });
+          return new Response(shown.text ?? JSON.stringify(shown.body), {
+            status: shown.status ?? 200,
+          });
         },
       });
       try {
@@ -54,6 +57,7 @@ const answers = {
   grafana: { path: '/', body: { login: 'ada', name: 'Ada L' } },
   jupyter: { path: '/hub/home', body: { name: 'ada' } },
   chat: { path: '/', body: { email: 'ada@example.com', name: 'Ada L' } },
+  'data-explorer': { path: '/', body: { username: 'ada', name: 'Ada L' } },
 };
 
 test.beforeAll(() => {
@@ -127,9 +131,24 @@ test('nobody carries the reason: no frame, a refusal, a cut-off evaluation, no n
   expect(await readUser(superset.page, 'superset')).toEqual({ nobody: 'the answer names no user' });
 });
 
+test('xnat: the login is plain text, and the login page that XNAT sends to a visitor is nobody', async () => {
+  const url = `https://xnat.${HOST}/app/template/Index.vm`;
+  const { page, asked } = pageWith({ url, text: 'ada\n' });
+  expect(await readUser(page, 'xnat')).toEqual({ user: 'ada' });
+  expect(asked.map((request) => request.url)).toEqual(['/xapi/users/username']);
+  const visitor = pageWith({ url, text: '<!DOCTYPE html><title>XNAT Login</title>' });
+  expect(await readUser(visitor.page, 'xnat')).toEqual({ nobody: 'the answer names no user' });
+});
+
+test('data-explorer: the answer to a browser without a login is nobody', async () => {
+  const url = `https://data-explorer.${HOST}/`;
+  const { page } = pageWith({ url, status: 440, body: { detail: 'Please sign in again.' } });
+  expect(await readUser(page, 'data-explorer')).toEqual({ nobody: 'HTTP 440 from /api/me' });
+});
+
 test('an app without an entry is an error, not nobody', async () => {
-  const { page } = pageWith({ url: `https://xnat.${HOST}/` });
-  await expect(readUser(page, 'xnat')).rejects.toThrow('no app-user entry for xnat');
+  const { page } = pageWith({ url: `https://unknown.${HOST}/` });
+  await expect(readUser(page, 'unknown')).rejects.toThrow('no app-user entry for unknown');
 });
 
 test('appFrame: only the frame on the app host counts', () => {

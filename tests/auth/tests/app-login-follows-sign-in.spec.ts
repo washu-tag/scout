@@ -24,9 +24,9 @@ const hostname = process.env.SCOUT_HOSTNAME!;
 const { admin, next, member } = twoUsers(process.env.TEST_USER_PASSWORD!);
 const deployed = (process.env.AUTH_TEST_SUBDOMAINS ?? '').split(',').map((sub) => sub.trim());
 const side = (...apps: string[]) => apps.filter((app) => deployed.includes(app));
-const apps = side('superset', 'chat', 'minio', 'jupyter', 'grafana');
+const apps = side('superset', 'chat', 'minio', 'jupyter', 'grafana', 'xnat', 'data-explorer');
 // One app for the cases that do not depend on the app, and one that must stay unaffected.
-const [app, other] = side('grafana', 'superset', 'jupyter', 'chat');
+const [app, other] = side('grafana', 'superset', 'jupyter', 'chat', 'data-explorer', 'xnat');
 const TILE_ALERT = /Scout couldn't prepare/;
 
 const alert = (page: Page) => page.getByRole('alert').filter({ hasText: TILE_ALERT });
