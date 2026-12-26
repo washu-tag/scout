@@ -97,6 +97,7 @@ TESTS=(
   superset GET /logout/ 401 "Superset logout"
   superset GET /dashboard/list/ 401 "Superset dashboard listing"
   superset GET /api/v1/dashboard/ 401 "Superset dashboard API"
+  superset POST /superset/explore_json/ 401 "Superset chart data API"
   superset GET /sqllab/ 401 "Superset SQL Lab"
   superset GET /superset/welcome/ 401 "Superset welcome page"
 
@@ -128,12 +129,16 @@ TESTS=(
   grafana GET /dashboards 401 "Grafana dashboards listing"
   grafana GET /alerting/list 401 "Grafana alert listing"
   grafana GET /admin 401 "Grafana admin page"
+  grafana GET /api/user 401 "Grafana API"
+  grafana GET /apis/ 401 "Grafana Kubernetes-style API"
 
   # Temporal
   temporal GET / 401 "Temporal UI root"
   temporal GET /auth/sso/callback 401 "Temporal SSO callback"
   temporal GET /login 401 "Temporal UI login page"
   temporal GET /namespaces/default/workflows 401 "Temporal UI workflows API"
+  temporal GET /api/v1/namespaces 401 "Temporal API"
+  temporal GET /auth/refresh 401 "Temporal token refresh"
 
   # MinIO Console
   minio GET / 401 "MinIO root"

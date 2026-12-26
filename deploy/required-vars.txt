@@ -52,6 +52,7 @@ keycloak_namespace
 keycloak_realm_name
 keycloak_realm_url
 lake_bucket
+launchpad_clear_app_logins
 launchpad_imaging_group_description
 launchpad_imaging_group_title
 launchpad_notification_disabled_senders
@@ -116,8 +117,10 @@ scratch_path
 server_hostname
 service_mode
 spark_sql_shuffle_partitions
+superset_alb_class
 superset_init_image_repository
 superset_init_image_tag
+temporal_alb_class
 temporal_db_auth
 temporal_web_auth
 timezone

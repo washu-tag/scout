@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useSession, signIn } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
+import { startSignIn } from '@/lib/browserClearFlow';
 import AppBar, { BAR_TOOL } from '@/components/shell/AppBar';
 import { subdomainUrl } from '@/lib/subdomainUrl';
 import {
@@ -772,7 +773,13 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'admin', label: 'Admins' },
 ];
 
-export default function UsersClient({ siteName }: { siteName: string }) {
+export default function UsersClient({
+  siteName,
+  clearsAppLogins,
+}: {
+  siteName: string;
+  clearsAppLogins: boolean;
+}) {
   const { data: session, status } = useSession();
   const [schema, setSchema] = useState<AttrSchema[]>([]);
   const [groups, setGroups] = useState<ManagedGroup[]>([]);
@@ -806,6 +813,12 @@ export default function UsersClient({ siteName }: { siteName: string }) {
   // "session expired" banner for the moment before signIn() navigates away.
   const recoveringRef = useRef(false);
 
+  const signInAgain = useCallback(async () => {
+    const started = await startSignIn(clearsAppLogins).catch(() => false);
+    if (started === 'session') window.location.reload();
+    else if (started !== true) setAuthExpired(true);
+  }, [clearsAppLogins]);
+
   // The session is dead (proxy 440/401) but our next-auth cookie is still present
   // — a stale refresh token (e.g. signed out elsewhere, killing the SSO but not
   // this cookie) or one that briefly outlived its SSO — so the no-session
@@ -824,12 +837,12 @@ export default function UsersClient({ siteName }: { siteName: string }) {
     }
     recoveringRef.current = true;
     sessionStorage.setItem(REAUTH_GUARD, '1');
-    signIn('keycloak');
-  }, []);
+    signInAgain();
+  }, [signInAgain]);
 
   useEffect(() => {
-    if (status !== 'loading' && !session) signIn('keycloak');
-  }, [status, session]);
+    if (status !== 'loading' && !session) signInAgain();
+  }, [status, session, signInAgain]);
 
   useEffect(() => {
     setKcConsole(subdomainUrl('keycloak', '/admin/scout/console'));
@@ -947,7 +960,7 @@ export default function UsersClient({ siteName }: { siteName: string }) {
             <div className="flex flex-col items-center gap-3">
               <p>Your session expired. Sign in again to continue — your access is unchanged.</p>
               <button
-                onClick={() => signIn('keycloak')}
+                onClick={signInAgain}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors"
               >
                 Sign in again

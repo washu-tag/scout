@@ -1,6 +1,7 @@
 import path from 'path';
 import dotenv from 'dotenv';
 import { KeycloakAdmin } from '../helpers/keycloak-admin';
+import { appLoginUsernames } from '../helpers/two-users';
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
 
@@ -25,6 +26,7 @@ async function globalSetup(): Promise<void> {
   const testUsernames = [
     process.env.UNAUTHORIZED_USER_USERNAME,
     process.env.AUTHORIZED_USER_USERNAME,
+    ...appLoginUsernames,
   ].filter(Boolean) as string[];
 
   console.log('Cleaning up stale state for test users if they already exist');

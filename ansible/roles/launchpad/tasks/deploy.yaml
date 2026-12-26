@@ -70,6 +70,21 @@
   vars:
     required_middleware: security-headers-app-csp
 
+- name: Require the routes that clearing app logins needs
+  ansible.builtin.include_tasks: require_background_routes.yaml
+  when: launchpad_clear_app_logins | bool
+
+# The helm module compares chart version and values, not templates, so a changed template
+# reaches a site only with a changed value.
+- name: Hash launchpad chart files (drives redeploy on file edits)
+  ansible.builtin.find:
+    paths: '{{ launchpad_helm_chart_ref }}'
+    file_type: file
+    recurse: true
+    get_checksum: true
+  register: _launchpad_chart_files
+  delegate_to: localhost
+
 - name: Deploy Launchpad
   ansible.builtin.include_role:
     name: scout_common
@@ -81,6 +96,7 @@
     helm_chart_values_files:
       - '{{ scout_repo_dir }}/helm/launchpad/values.yaml'
     helm_chart_values:
+      configChecksum: "{{ _launchpad_chart_files.files | map(attribute='checksum') | sort | join('') | hash('sha1') }}"
       catalog:
         discovery:
           image:
@@ -115,6 +131,17 @@
         nextAuthSecret: '{{ launchpad_nextauth_secret }}'
         sessionMaxAge: '{{ keycloak_token_lifespan }}'
         oauth2ProxySignOutUrl: '{{ oauth2_proxy_signout_url }}'
+        clearAppLogins: '{{ launchpad_clear_app_logins | bool | lower }}'
+        edgeUserHeader: X-Auth-Request-Preferred-Username
+        jupyterHubs: '{{ launchpad_jupyter_hubs }}'
+        appCookies: '{{ launchpad_app_cookies }}'
+        clearMarkersSince: '{{ launchpad_clear_markers_since }}'
+      clearLoginRoute:
+        enabled: '{{ launchpad_clear_login_route | bool | lower }}'
+        host: '{{ server_hostname }}'
+        excludedHosts:
+          - '{{ keycloak_subdomain }}.{{ server_hostname }}'
+          - '{{ oauth2_proxy_subdomain }}.{{ server_hostname }}'
       ingress:
         enabled: true
         className: traefik

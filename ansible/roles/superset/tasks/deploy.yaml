@@ -124,6 +124,18 @@
   vars:
     required_middleware: security-headers-app-csp
 
+- name: Route Superset's background requests
+  ansible.builtin.include_tasks: api_ingress.yaml
+
+- name: Mirror Traefik TLS cert into the Superset namespace as a CA bundle
+  when: superset_trust_traefik_ca | bool
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: traefik_ca_secret
+  vars:
+    traefik_ca_secret_name: superset-trusted-ca
+    traefik_ca_secret_namespace: '{{ superset_namespace }}'
+
 - name: Parse Superset Helm values
   ansible.builtin.set_fact:
     superset_helm_chart_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"

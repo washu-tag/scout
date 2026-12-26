@@ -435,6 +435,13 @@ k3s_cluster:
     # The section that holds XNAT's chip:
     # launchpad_imaging_group_title: Imaging
     # launchpad_imaging_group_description: Imaging platforms and data retrieval
+    #
+    # The launchpad removes each app's own login from the browser before a user signs in
+    # (docs: operate/inventory.md, App Logins on a Shared Browser). To turn the removal off:
+    # launchpad_clear_app_logins: false
+    # The JupyterHubs whose logins the launchpad removes; [] for a site without JupyterHub:
+    # launchpad_jupyter_hubs:
+    #   - { host: 'jupyter.{{ server_hostname }}', basePath: /, userHosts: true }
 
     #---------------------------------------------------------------------------
     # XNAT (optional — disabled by default)

@@ -1041,6 +1041,100 @@ patches:
               url: https://washu-scout.readthedocs.io/en/latest
 ```
 
+(launchpad-app-logins)=
+
+#### App Logins on a Shared Browser
+
+Superset, JupyterHub, Grafana, Chat and the other apps each keep a login of their own in
+the browser, beside the user's Scout sign-in. An app login can outlive the Scout sign-in,
+so the next user of the same browser could open an app as the previous user. The launchpad
+therefore clears the app logins: it removes them from the browser before a user signs in,
+when a user signs out, and before a new user first opens an app. When another user signs in,
+the launchpad also empties what the apps stored in the browser, such as unsent drafts and
+display settings. Dashboards, notebooks and files on the server are not touched.
+
+Clearing is on by default, except on a GitOps site with `service_mode: aws`. The settings:
+
+```yaml
+# Turn clearing off:
+# launchpad_clear_app_logins: false
+
+# JupyterHubs whose logins the launchpad clears. The Ansible default is Scout's own
+# JupyterHub; a site without JupyterHub sets [].
+launchpad_jupyter_hubs:
+  - host: 'jupyter.{{ server_hostname }}'
+    basePath: /
+    # Each user's notebook server has its own host, <username>.jupyter.<server_hostname>.
+    userHosts: true
+
+# Login cookies that an app sets for one path only, which the launchpad must know by name.
+# The default names Chat's cookie when enable_chat is true. A list here replaces the
+# default, so keep Chat's entry in it.
+# launchpad_app_cookies:
+#   - host: 'chat.{{ server_hostname }}'
+#     name: refresh_token
+#     path: /api/v1/auths
+```
+
+Run `make install-launchpad` to apply a change of any setting in this section.
+
+- **The clear route.** The launchpad clears an app's login through the path
+  `/.scout/clear-login` on that app's host. `make install-launchpad` creates the clear
+  route, a Traefik IngressRoute named `launchpad-clear-login`, which sends this one path to
+  the launchpad. The clear route covers every host directly under `server_hostname`, except
+  the hosts of Keycloak and OAuth2 Proxy, and every user's notebook host. To check a host, run
+  `curl "https://grafana.<server_hostname>/.scout/clear-login?probe=1"`, which should
+  answer `{"clearRoute":true}`.
+- **Upgrade the apps first.** Grafana, Superset and Temporal each have a second Ingress,
+  for the requests that their pages send in the background (`grafana-api`, `superset-api`,
+  `temporal-web-api`). Without the second Ingress, an old browser tab of the app can end the
+  next user's Scout sign-in. `make all` creates the second Ingresses before it upgrades the
+  launchpad. `make install-launchpad` alone stops when one is missing, and names the target
+  to run first. A preview with `--check` prints the same message and goes on, because in a
+  preview the target that creates the second Ingress has only reported the Ingress. A GitOps
+  site gets the second Ingresses from the same artifact as the launchpad.
+- **The first sign-in after the upgrade** clears every app login and everything the apps
+  stored in the browser, once in each browser, also when the user is the same as before. Tell
+  users beforehand to finish or save drafts.
+- **"Scout couldn't prepare Grafana. Try again."** (or another app's name) means that the
+  launchpad could not clear that app's login, so it keeps the app closed. The launchpad's
+  log names the host: `app logins not cleared: grafana.<server_hostname>`. Run the `curl`
+  check for that host. A different answer means that the request does not reach the
+  launchpad: check that the IngressRoute `launchpad-clear-login` exists in the launchpad's
+  namespace.
+- **"Scout couldn't prepare your apps. Try again."** means that the launchpad could not read
+  or save which app logins are cleared. When the launchpad's log says
+  `clearing app logins: the edge names no user`, the Traefik middleware
+  `oauth2-proxy-auth` does not pass on the header `X-Auth-Request-Preferred-Username`; run
+  `make install-auth`. Otherwise check that the launchpad pod is running.
+- **Turn clearing off** with `launchpad_clear_app_logins: false`. `make install-launchpad`
+  then keeps the clear route, which has no effect while clearing is off.
+- **Turn clearing on again** by removing `launchpad_clear_app_logins: false` and, in the
+  same change, setting `launchpad_clear_markers_since` to the current time in UTC, such as
+  `"2027-01-15T14:30:00Z"`. The launchpad keeps a cookie, the clear marker, in each browser.
+  The clear marker records which user's app logins may remain in that browser, and is out
+  of date after a time without clearing. The launchpad ignores every clear marker from
+  before `launchpad_clear_markers_since`.
+
+A [Pluggable App](../customize/index.md) with a login of its own is covered when its host is
+directly under `server_hostname` and it has a launchpad tile. When such an app's pages
+send requests in the background, and the app answers 401 to them once its login is gone, put
+those paths on an Ingress with the `oauth2-proxy-auth` middleware and without the
+`oauth2-proxy-error` middleware. `oauth2-proxy-error` answers a 401 with the sign-in page, which
+ends the user's Scout sign-in.
+
+On a GitOps site, `launchpad_clear_app_logins` is a cluster-var with the value `"true"` or
+`"false"`; the default is `"true"` with `service_mode: on-prem` and `"false"` with
+`service_mode: aws`. The other settings are values of the `launchpad` HelmRelease, set with
+a patch: `auth.jupyterHubs`, `auth.appCookies` and `auth.clearMarkersSince`. The GitOps base
+lists no JupyterHub, because the GitOps base installs none. A site that runs a JupyterHub
+must add the hub to `auth.jupyterHubs`, with the same three fields as `launchpad_jupyter_hubs`
+above. Without the entry the launchpad does not clear JupyterHub's login and shows no error,
+so the next user of the same browser opens Notebooks as the previous user. A site lists a
+JupyterHub only when the hub runs: for a hub that does not answer, clearing fails at every
+change of user. For an app host without a launchpad tile, the site lists the host in the
+value `auth.clearHosts`.
+
 (launchpad-notices)=
 
 #### Launchpad Notices (optional)

@@ -1,0 +1,37 @@
+---
+# Grafana's background requests skip oauth2-proxy-error, which would answer the app's own
+# 401 with the sign-in page and end the user's Scout sign-in (ADR 0051). They keep the
+# auth check.
+- name: Route Grafana's background requests
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: grafana-api
+        namespace: '{{ grafana_namespace }}'
+        annotations:
+          traefik.ingress.kubernetes.io/router.middlewares: >-
+            kube-system-oauth2-proxy-auth@kubernetescrd,
+            kube-system-security-headers@kubernetescrd
+      spec:
+        ingressClassName: traefik
+        rules:
+          - host: 'grafana.{{ server_hostname }}'
+            http:
+              paths:
+                - path: /api/
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: grafana
+                      port:
+                        number: 80
+                - path: /apis/
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: grafana
+                      port:
+                        number: 80

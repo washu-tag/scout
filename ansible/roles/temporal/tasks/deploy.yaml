@@ -10,6 +10,9 @@
   vars:
     ns: '{{ scout_extractor_namespace }}'
 
+- name: Route Temporal's background requests
+  ansible.builtin.include_tasks: api_ingress.yaml
+
 # Deploy Temporal
 - name: Parse Helm values
   ansible.builtin.set_fact:

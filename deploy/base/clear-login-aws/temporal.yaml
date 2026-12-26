@@ -1,0 +1,34 @@
+# Sends /.scout/clear-login of the Temporal host to the launchpad, without the load balancer's
+# sign-in: the path must answer when nobody is signed in. SAFETY: keep pathType Exact.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: clear-login-temporal
+  namespace: '${scout_core_namespace}'
+  labels:
+    launchpad.scout.xnat.org/clear-login: 'true'
+  annotations:
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+    alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
+    # The app's own load balancer, where this rule comes before the app's (order 0).
+    alb.ingress.kubernetes.io/group.name: ${alb_group_name:=scout}-temporal
+    alb.ingress.kubernetes.io/group.order: '-100'
+    # The app's Ingress alone owns the host's DNS record. external-dns reads the first prefix
+    # from v0.22.0 on, the second before.
+    external-dns.kubernetes.io/controller: none
+    external-dns.alpha.kubernetes.io/controller: none
+spec:
+  ingressClassName: ${temporal_alb_class}
+  rules:
+    - host: 'temporal.${server_hostname}'
+      http:
+        paths:
+          - path: /.scout/clear-login
+            pathType: Exact
+            backend:
+              service:
+                name: launchpad
+                port:
+                  number: 3000

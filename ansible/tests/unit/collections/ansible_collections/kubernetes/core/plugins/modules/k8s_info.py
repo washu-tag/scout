@@ -13,8 +13,13 @@ def main():
     state = fake_cluster.load()
     key = f"{p['kind']}/{p['namespace']}/{p['name']}"
     fake_cluster.record(state, f"k8s_info {p['kind']}/{p['name']}")
-    found = state.get("objects", {}).get(key)
-    module.exit_json(changed=False, resources=[found] if found is not None else [])
+    objects = state.get("objects", {})
+    if p["name"]:
+        resources = [objects[key]] if objects.get(key) is not None else []
+    else:
+        prefix = f"{p['kind']}/{p['namespace']}/"
+        resources = [v for k, v in objects.items() if k.startswith(prefix)]
+    module.exit_json(changed=False, resources=resources)
 
 
 if __name__ == "__main__":

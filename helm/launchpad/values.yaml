@@ -182,6 +182,20 @@ ingress:
   #    hosts:
   #      - chart-example.local
 
+# Traefik IngressRoute that sends /.scout/clear-login of every host directly under `host`, and of
+# every user's host of auth.jupyterHubs, to the launchpad. auth.clearAppLogins needs it wherever
+# Traefik is the edge; it changes nothing while auth.clearAppLogins is off.
+clearLoginRoute:
+  enabled: false
+  # The launchpad's host. Empty takes the first host of `ingress.hosts`.
+  host: ''
+  # Hosts that never get the route: Keycloak and oauth2-proxy.
+  excludedHosts: []
+  # Above every other router of an app host, such as the open-in-launchpad redirect (10000).
+  priority: 20000
+  entryPoints:
+    - websecure
+
 # Public (unauthenticated) route for /favicon.ico. The launchpad is behind the
 # oauth2-proxy ForwardAuth gate, which blocks /favicon.ico for logged-out
 # visitors so their browser tab shows no icon (issue #557). When enabled, an
@@ -268,6 +282,24 @@ auth:
   # lifetime so the cookie can't outlive the refresh token it carries (8h).
   sessionMaxAge: 28800
   oauth2ProxySignOutUrl: 'https://launchpad.example.com/oauth2/sign_out'
+  # Removes each app's own login before a user signs in, so that an app never opens as the
+  # browser's previous user (ADR 0051). Needs edgeUserHeader, and an edge that sends
+  # /.scout/clear-login of every app host to the launchpad: no app opens on a host without it.
+  clearAppLogins: false
+  # Request header with the user the edge signed in: X-Auth-Request-Preferred-Username behind
+  # oauth2-proxy, x-amzn-oidc-identity behind an AWS load balancer.
+  edgeUserHeader: ''
+  # JupyterHubs whose logins to remove. userHosts: every user has a host of their own.
+  # - {host: jupyter.example.com, basePath: /, userHosts: true}
+  jupyterHubs: []
+  # Login cookies on a path of their own, which the browser does not send to the clear route.
+  # - {host: chat.example.com, name: refresh_token, path: /api/v1/auths}
+  appCookies: []
+  # App hosts to clear that have no tile.
+  clearHosts: []
+  # Set to the current time, such as "2027-01-15T14:30:00Z", when clearing is turned on again
+  # after a time without it. Browsers that were last cleared before then are cleared in full.
+  clearMarkersSince: ''
 
 # Additional environment variables
 env: []

@@ -18,6 +18,11 @@ describe('sessionRecovery', () => {
     assert.equal(sessionRecovery(answer(440)), 'ask');
   });
 
+  it('ends both sign-ins when the edge has another user', () => {
+    assert.equal(sessionRecovery(answer(409)), 'sign-out');
+    assert.equal(sessionRecovery(answer(409), true), 'sign-out');
+  });
+
   it('leaves a live session alone', () => {
     assert.equal(sessionRecovery(answer(200)), 'none');
     assert.equal(sessionRecovery(answer(500)), 'none');

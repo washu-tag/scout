@@ -29,6 +29,17 @@ data:
     auth:
       # oauth2-proxy sign-out lives at the auth subdomain, not the root host.
       oauth2ProxySignOutUrl: 'https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/sign_out'
+      # Clear each app's login before a sign-in (ADR 0051). No JupyterHub is listed, because
+      # deploy/ installs none: a site that runs one must add it to auth.jupyterHubs, or the
+      # hub's login stays in the browser.
+      clearAppLogins: '${launchpad_clear_app_logins:=true}'
+      edgeUserHeader: X-Auth-Request-Preferred-Username
+    clearLoginRoute:
+      enabled: true
+      host: '${server_hostname}'
+      excludedHosts:
+        - 'keycloak.${server_hostname}'
+        - '${oauth2_proxy_subdomain}.${server_hostname}'
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -45,3 +56,6 @@ data:
       # aws has no oauth2-proxy (ALB-native OIDC): end the Keycloak session instead,
       # else the live SSO session signs the user straight back in.
       oauth2ProxySignOutUrl: 'https://keycloak.${server_hostname}/realms/${keycloak_realm_name}/protocol/openid-connect/logout?client_id=oauth2-proxy&post_logout_redirect_uri=https://${server_hostname}'
+      # Off by default in this mode: every app host needs a clear route first (ADR 0051).
+      clearAppLogins: '${launchpad_clear_app_logins:=false}'
+      edgeUserHeader: x-amzn-oidc-identity

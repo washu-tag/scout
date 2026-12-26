@@ -25,6 +25,14 @@ describe('contentSecurityPolicy', () => {
     assert.ok(!policy.get('script-src')!.includes('unsafe'));
   });
 
+  it('lets the page call Scout subdomains only when it clears app logins', () => {
+    const options = { nonce: 'n', dev: false, clearsAppLogins: true };
+    const connect = (host: string) =>
+      directives(contentSecurityPolicy({ ...options, host })).get('connect-src');
+    assert.strictEqual(connect('scout.example.edu'), "'self' https://*.scout.example.edu");
+    assert.strictEqual(connect('evil; x'), "'self'");
+  });
+
   it('drops the port from the host and loosens only what development needs', () => {
     const policy = directives(
       contentSecurityPolicy({ nonce: 'n', host: 'localhost:3000', dev: true }),

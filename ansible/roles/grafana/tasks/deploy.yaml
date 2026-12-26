@@ -241,6 +241,9 @@
       app.kubernetes.io/instance: '{{ grafana_helm_chart_name }}'
     staging_client_ports: "{{ [harbor_registry_url | urlsplit('port') | default(443, true)] if air_gapped | default(false) | bool else [] }}"
 
+- name: Route Grafana's background requests
+  ansible.builtin.include_tasks: api_ingress.yaml
+
 - name: Deploy Grafana
   ansible.builtin.include_role:
     name: scout_common

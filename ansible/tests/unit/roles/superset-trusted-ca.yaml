@@ -1,0 +1,47 @@
+---
+- name: Stand in for the cluster's server node
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add a local server node
+      ansible.builtin.add_host:
+        name: superset-ca-server
+        groups: [server, k3s_cluster]
+        ansible_connection: local
+        external_url: scout.example.com
+
+- name: Verify which certificate Superset trusts when it calls Keycloak
+  hosts: superset-ca-server
+  gather_facts: false
+  vars_files:
+    - ../../../group_vars/all/versions.yaml
+    - ../../../roles/scout_common/defaults/main.yaml
+    - ../../../roles/superset/defaults/main.yaml
+  vars:
+    role_path: '{{ playbook_dir }}/../../../roles/superset'
+    keycloak_superset_client_secret: example
+    frame_location_checksum: example
+    keycloak_superset_svc_client_secret: example
+    superset_secret: example
+    _values: "{{ lookup('template', role_path ~ '/templates/values.yaml.j2', template_vars={'ansible_search_path': [role_path]}) | from_yaml }}"
+  tasks:
+    - name: Require the public CAs by default
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - '''"client_kwargs": {"scope": "openid"},'' in _values.configOverrides.enable_oauth'
+          - "'superset-trusted-ca' not in _values.extraVolumes | map(attribute='name')"
+          - "'superset-trusted-ca' not in _values.extraVolumeMounts | map(attribute='name')"
+
+    - name: Require the mounted certificate when Superset trusts Traefik's
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _client_kwargs in _values.configOverrides.enable_oauth
+          - _mount.readOnly
+          - _volume.secret.secretName == 'superset-trusted-ca'
+      vars:
+        superset_trust_traefik_ca: true
+        _client_kwargs: '"client_kwargs": {"scope": "openid", "verify": "{{ _mount.mountPath }}/ca.crt"},'
+        _mount: "{{ _values.extraVolumeMounts | selectattr('name', 'eq', 'superset-trusted-ca') | first }}"
+        _volume: "{{ _values.extraVolumes | selectattr('name', 'eq', 'superset-trusted-ca') | first }}"

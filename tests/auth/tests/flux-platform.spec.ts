@@ -62,4 +62,19 @@ test.describe('Flux platform authentication', () => {
     expect(response?.status()).toBe(200);
     await expect(page.getByText('Admin Tools', { exact: true })).toBeHidden();
   });
+
+  test('Launchpad clears app logins, but never on the Keycloak host', async ({ page }) => {
+    await signInToScout(page, launchpad, authorizedUser);
+    await page.waitForURL(launchpad);
+    const state = () =>
+      page
+        .evaluate(async () => (await (await fetch('/api/clear-state?signin=0')).json()).state)
+        .catch(() => undefined);
+    await expect.poll(state, { timeout: 60000 }).toMatch(/^(needed|partial|done)$/);
+
+    const keycloak = `https://keycloak.${process.env.SCOUT_HOSTNAME}`;
+    const probe = await page.request.get(`${keycloak}/.scout/clear-login?probe=1`);
+    const unknown = await page.request.get(`${keycloak}/.scout/no-such-page`);
+    expect(await probe.text()).toBe(await unknown.text());
+  });
 });
