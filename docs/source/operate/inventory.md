@@ -1067,10 +1067,11 @@ launchpad_jupyter_hubs:
     # Each user's notebook server has its own host, <username>.jupyter.<server_hostname>.
     userHosts: true
 
-# The login cookies of the apps, by name. The launchpad keeps an app closed while its cookie
-# still arrives after a clear, and a cookie that an app sets for one path only is cleared
-# only when it is listed. The default names the cookies of Scout's own apps. A list here
-# replaces the default (ansible/roles/launchpad/defaults/main.yaml), so copy its entries.
+# The login cookies of the apps, by name. After a change of user the launchpad keeps an app
+# closed while its cookie still arrives after a clear, and a cookie that an app sets for one path only is cleared
+# only when it is listed. A cookie whose name starts with __Host- needs no entry. The
+# default names the cookies of Scout's own apps. A list here replaces the default
+# (ansible/roles/launchpad/defaults/main.yaml), so copy its entries.
 # launchpad_app_cookies:
 #   - host: 'my-app.{{ server_hostname }}'
 #     name: my_app_session
@@ -1109,7 +1110,9 @@ JupyterHub must take `preferred_username` as its username, keep JupyterHub's def
   stored, for example while another tab of the app is open: close that tab and click Retry.
   When that does not help, a cookie with the name of the app's login cookie is set for all of
   `server_hostname` or a domain above it, and the app could open as another user. Retry cannot
-  remove such a cookie: delete the browser's cookies of that domain.
+  remove such a cookie: delete the browser's cookies of that domain. When another website of
+  your organization sets the cookie, it comes back: rename it there, or remove the app's entry
+  from `launchpad_app_cookies` and accept that the app no longer has this protection.
 - **Every tile's host must reach the clear route**, also `superset.<server_hostname>` and
   `jupyter.<server_hostname>` of the built-in tiles Analytics and Notebooks on a site that
   does not run the app. A host that does not answer the `curl` check delays a sign-in by
@@ -1174,14 +1177,16 @@ patches:
         value: ['my-app.${server_hostname}']
 ```
 
-The base lists the login cookies of Superset, MinIO and Temporal, and `/-` appends to that
-list. Without a hub's entry the launchpad does not clear JupyterHub's login, and without an
-entry a cookie on a path of its own stays in the browser, both without an error. List a
-JupyterHub only when it runs: for a hub whose hosts do not reach the clear route, clearing fails at every change
-of user. On a GitOps site the messages and log lines are the same. The artifact creates the
-clear route and the `oauth2-proxy-auth` middleware on-prem; on aws the clear route is an
-Ingress of each app host (`deploy/README.md`, "App hosts on aws"), and the load balancer
-names the user.
+The base lists the login cookies of MinIO and Temporal, and `/-` appends to that list. Add
+the login cookie of XNAT (`JSESSIONID`) when the site runs it, and set `__Host-` names in
+your own Grafana (`login_cookie_name`) and JupyterHub (`cookie_host_prefix_enabled`), as
+Scout's Ansible roles do. Without a hub's entry the launchpad does not clear JupyterHub's
+login, and without an entry a cookie on a path of its own stays in the browser, both without
+an error. List a JupyterHub only when it runs: for a hub whose hosts do not reach the clear
+route, clearing fails at every change of user. On a GitOps site the messages and log lines
+are the same. The artifact creates the clear route and the `oauth2-proxy-auth` middleware
+on-prem; on aws the clear route is an Ingress of each app host (`deploy/README.md`, "App
+hosts on aws"), and the load balancer names the user.
 
 (launchpad-notices)=
 

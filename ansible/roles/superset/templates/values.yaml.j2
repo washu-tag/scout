@@ -209,6 +209,10 @@ configOverrides:
   proxy_configuration: |
     PREFERRED_URL_SCHEME = "https"
     ENABLE_PROXY_FIX = True
+  session_cookie: |
+    # No other host, such as a user's notebook host, can set a cookie named __Host-….
+    SESSION_COOKIE_NAME = "__Host-session"
+    SESSION_COOKIE_SECURE = True
   security_headers: |
     # security-headers' CSP with Superset's own script-src, worker-src, object-src, base-uri.
     TALISMAN_ENABLED = True

@@ -40,12 +40,12 @@ launchpad_jupyter_hubs:
   - host: 'jupyter.{{ server_hostname }}'
     basePath: /
     userHosts: true
-# Each app's login cookie. An app stays closed while its cookie still arrives after a clear.
+# Login cookies without a __Host- name. An app stays closed while its cookie still arrives
+# after a clear.
 launchpad_app_cookies:
-  - { host: 'superset.{{ server_hostname }}', name: session, path: / }
-  - { host: 'grafana.{{ server_hostname }}', name: grafana_session, path: / }
   - { host: 'minio.{{ server_hostname }}', name: token, path: / }
   - { host: 'temporal.{{ server_hostname }}', name: refresh, path: / }
+  - { host: 'temporal.{{ server_hostname }}', name: user0, path: / }
   - { host: 'xnat.{{ server_hostname }}', name: JSESSIONID, path: / }
   - { host: 'chat.{{ server_hostname }}', name: token, path: / }
   - { host: 'chat.{{ server_hostname }}', name: refresh_token, path: /api/v1/auths }

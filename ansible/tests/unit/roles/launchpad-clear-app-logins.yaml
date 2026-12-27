@@ -92,6 +92,7 @@
           - _values.clearLoginRoute.excludedHosts | select('search', 'keycloak_subdomain') | list | length == 1
           - _values.clearLoginRoute.excludedHosts | select('search', 'oauth2_proxy_subdomain') | list | length == 1
           - _values.auth.edgeUserHeader == 'X-Auth-Request-Preferred-Username'
+          - _defaults.launchpad_app_cookies | map(attribute='name') | unique | sort == ['JSESSIONID', 'refresh', 'refresh_token', 'token', 'user0']
           - "['clearAppLogins', 'jupyterHubs', 'appCookies', 'clearMarkersSince'] is subset(_values.auth.keys())"
       vars:
         _values: '{{ _deploy.vars.helm_chart_values }}'

@@ -25,6 +25,13 @@
     superset_secret: example
     _values: "{{ lookup('template', role_path ~ '/templates/values.yaml.j2', template_vars={'ansible_search_path': [role_path]}) | from_yaml }}"
   tasks:
+    - name: Require a login cookie that no other host can set
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _values.configOverrides.session_cookie is search('SESSION_COOKIE_NAME = "__Host-')
+          - _values.configOverrides.session_cookie is search('SESSION_COOKIE_SECURE = True')
+
     - name: Require the public CAs by default
       ansible.builtin.assert:
         quiet: true

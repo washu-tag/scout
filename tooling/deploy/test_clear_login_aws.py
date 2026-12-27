@@ -130,6 +130,17 @@ def test_a_site_without_a_group_name_gets_a_valid_one():
     assert annotation(page, "group.name") == "scout-superset"
 
 
+def test_no_other_host_can_set_supersets_login_cookie():
+    docs = yaml.safe_load_all(
+        (DEPLOY / "base/superset/server/resources.yaml").read_text()
+    )
+    release = next(d for d in docs if d and d["kind"] == "HelmRelease")
+    config = {}
+    exec(release["spec"]["values"]["configOverrides"]["session_cookie"], config)
+    assert config["SESSION_COOKIE_NAME"].startswith("__Host-")
+    assert config["SESSION_COOKIE_SECURE"] is True
+
+
 def test_the_clear_routes_wait_for_the_launchpad():
     ks = yaml.safe_load((DEPLOY / "modes/aws/clear-login.yaml").read_text())
     assert {d["name"] for d in ks["spec"]["dependsOn"]} == {"launchpad", "edge-aws"}
