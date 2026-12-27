@@ -22,7 +22,7 @@
 - name: Require the background route of each installed app
   ansible.builtin.assert:
     quiet: true
-    that: _pages | length == 0 or item.route in _names
+    that: _pages | length == 0 or item.route in _found | map(attribute='metadata.name')
     fail_msg: >-
       launchpad_clear_app_logins needs the Ingress {{ item.route }}. Run
       `make {{ item.target }}` first, or set launchpad_clear_app_logins to false.
@@ -30,11 +30,11 @@
   ignore_errors: '{{ ansible_check_mode }}'
   vars:
     _found: "{{ (_launchpad_app_ingresses.results | selectattr('item', 'equalto', item.namespace) | first).resources }}"
-    _names: "{{ _found | map(attribute='metadata.name') | list }}"
     _pages: >-
       {{ _found
       | rejectattr('metadata.name', 'equalto', item.route)
-      | selectattr('spec.rules', 'search', "'" ~ item.app ~ '\.' ~ (server_hostname | regex_escape) ~ "'")
+      | selectattr('spec.rules', 'defined')
+      | selectattr('spec.rules', 'search', "'" ~ (item.app ~ '.' ~ server_hostname) | regex_escape ~ "'")
       | selectattr('metadata.annotations', 'defined')
       | selectattr('metadata.annotations', 'search', 'oauth2-proxy-error')
       | list }}

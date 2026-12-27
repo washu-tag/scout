@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { describe, it, mock } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import {
   createClearFlow,
   createClearing,
   EVERY_APP,
   hostAccess,
   type AppAccess,
+  type FlowDeps,
 } from './clearFlow';
 import type { ClearReport, ClearState, ClearTarget } from './clearState';
 
@@ -23,24 +24,38 @@ const state = (over: Partial<ClearState>): ClearState => ({
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+// What a request lacked: the flow takes a throw in `fetch` for a failed try.
+const lacking: string[] = [];
+afterEach(() => assert.deepStrictEqual(lacking.splice(0), []));
+
+interface Options extends Partial<FlowDeps> {
+  broken?: string[];
+  post?: number | number[];
+  answer?: () => Response;
+  stuck?: string[];
+}
+
 // Stands in for the browser: the launchpad's clear-state answers in order (the last one
 // repeats), and the clear route of each app host.
 function browser(
   states: (ClearState | number | Error | Response)[],
   {
-    broken = [] as string[],
-    post = 204 as number | number[],
+    broken = [],
+    post = 204,
     answer = () => json({ cleared: true }),
-    stuck = [] as string[],
-  } = {},
+    stuck = [],
+    ...deps
+  }: Options = {},
 ) {
   const events: string[] = [];
   const reports: ClearReport[] = [];
   const sleeps: number[] = [];
   const queue = [...states];
   const fetch = (async (input: string, init: RequestInit = {}) => {
+    if (!init.signal) lacking.push(`${input}: a time limit`);
     if (input.startsWith('/api/clear-state')) {
-      assert.strictEqual(init.redirect, 'manual');
+      if (init.redirect !== 'manual' || init.cache !== 'no-store')
+        lacking.push(`${input}: redirect, cache`);
       if (init.method === 'POST') {
         reports.push(JSON.parse(init.body as string));
         events.push('report');
@@ -53,8 +68,8 @@ function browser(
       if (next instanceof Response) return next;
       return typeof next === 'number' ? new Response(null, { status: next }) : json(next);
     }
-    assert.strictEqual(init.credentials, 'include');
-    assert.strictEqual(init.method, 'POST');
+    if (init.credentials !== 'include' || init.method !== 'POST')
+      lacking.push(`${input}: credentials, method`);
     const url = new URL(input);
     events.push(`clear ${url.host}${url.search}`);
     if (broken.includes(url.host)) throw new TypeError('Failed to fetch');
@@ -71,11 +86,13 @@ function browser(
       return !stuck.includes(host);
     },
     clearing: () => events.push('clearing'),
+    ...deps,
   });
   return { flow, events, reports, sleeps };
 }
 
 const signIn = (events: string[]) => async () => void events.push('sign-in');
+const signOut = (events: string[]) => async () => void events.push('sign-out');
 
 describe('hostAccess', () => {
   it('opens a clean host only, and blocks JupyterHub for a notebook login', () => {
@@ -139,7 +156,7 @@ describe('signInAfterClear', () => {
     for (const name of ['done', 'off'] as const) {
       const { flow, events } = browser([state({ state: name })]);
       await flow.signInAfterClear(signIn(events));
-      assert.deepStrictEqual(events, ['state 1', 'sign-in']);
+      assert.deepStrictEqual(events, ['state 1', 'sign-in'], name);
     }
   });
 
@@ -155,6 +172,18 @@ describe('signInAfterClear', () => {
     const two = browser([new TypeError('offline')]);
     await two.flow.signInAfterClear(signIn(two.events));
     assert.deepStrictEqual(two.events, ['state 1', 'state 1', 'state 1', 'sign-in']);
+
+    const cut = new ReadableStream({
+      start: (body) => body.error(new DOMException('timeout', 'TimeoutError')),
+    });
+    for (const [name, answer] of [
+      ['a body that is not JSON', new Response('<html>')],
+      ['a body cut by the time limit', new Response(cut)],
+    ] as const) {
+      const { flow, events } = browser([answer]);
+      await flow.signInAfterClear(signIn(events));
+      assert.deepStrictEqual(events, ['state 1', 'sign-in'], name);
+    }
   });
 
   it('does not sign in when the edge names no user', async () => {
@@ -163,20 +192,9 @@ describe('signInAfterClear', () => {
     assert.deepStrictEqual(events, ['state 1', 'state 1', 'state 1']);
   });
 
-  it('clears once when two tabs sign in at the same time', async () => {
-    const { flow, events } = browser([
-      state({ state: 'needed', targets: [CHAT] }),
-      state({ state: 'done' }),
-    ]);
-    await flow.signInAfterClear(signIn(events));
-    await flow.signInAfterClear(signIn(events));
-    assert.strictEqual(events.filter((event) => event.startsWith('clear ')).length, 1);
-  });
-
   it('does not wait for the next page when the sign-in fails', async () => {
-    const { flow, sleeps } = browser([state({ state: 'done' })]);
+    const { flow } = browser([state({ state: 'done' })], { sleep: () => new Promise(() => {}) });
     await assert.rejects(flow.signInAfterClear(async () => Promise.reject(new Error('offline'))));
-    assert.deepStrictEqual(sleeps, []);
   });
 
   it('leaves the sign-in to the edge when its session is gone', async () => {
@@ -284,45 +302,42 @@ describe('openApps', () => {
     assert.strictEqual(events.filter((event) => event.startsWith('clear ')).length, 1);
   });
 
-  it('gives up on a request after 3 seconds', async () => {
+  it('gives up on a request after 3 seconds', async (t) => {
     const limits: number[] = [];
-    const timeout = mock.method(AbortSignal, 'timeout', (ms: number) => {
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => {
       limits.push(ms);
       return AbortSignal.abort();
     });
-    const flow = createClearFlow({
-      fetch: ((_: string, init: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          if (init.signal?.aborted) reject(init.signal.reason);
-        })) as typeof fetch,
-      sleep: async () => {},
-      clearStorage: async () => true,
-      clearing: () => {},
-    });
-    assert.strictEqual(await flow.openApps(never), 'failed');
-    timeout.mock.restore();
+    const fetch = ((_: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        if (!init.signal || init.signal.aborted) reject(init.signal?.reason);
+      })) as typeof globalThis.fetch;
+    assert.strictEqual(await browser([], { fetch }).flow.openApps(never), 'failed');
     assert.deepStrictEqual(limits, [3000, 3000, 3000]);
+    limits.length = 0;
+    await browser([state({ state: 'needed', targets: [CHAT] }), state({})]).flow.openApps(never);
+    assert.deepStrictEqual(limits, [3000, 3000, 3000, 3000], 'state, clear, report, state');
   });
 
   it('reports a session that is gone or belongs to another user', async () => {
-    for (const status of [401, 409, 440]) {
-      assert.strictEqual(await browser([status]).flow.openApps(never), 'session');
-    }
+    for (const status of [401, 409, 440])
+      assert.strictEqual(await browser([status]).flow.openApps(never), 'session', `${status}`);
   });
 
   it("does not take an app's own answer for a clear", async () => {
-    for (const answer of [
-      () => json({ ok: 1 }),
-      () => new Response('<html>'),
-      () => json({}, 404),
-      () => json({ cleared: false }),
-      () => Response.redirect('https://grafana.scout.test/login'),
-    ]) {
+    const answers: [string, () => Response][] = [
+      ['another body', () => json({ ok: 1 })],
+      ['a page', () => new Response('<html>')],
+      ['not found', () => json({}, 404)],
+      ['not cleared', () => json({ cleared: false })],
+      ['a redirect', () => Response.redirect('https://grafana.scout.test/login')],
+    ];
+    for (const [name, answer] of answers) {
       const { flow, reports } = browser([state({ state: 'needed', targets: [CHAT] }), state({})], {
         answer,
       });
       await flow.openApps(never);
-      assert.deepStrictEqual(reports[0].failed, [CHAT]);
+      assert.deepStrictEqual(reports[0].failed, [CHAT], name);
     }
   });
 });
@@ -389,6 +404,11 @@ describe('openHost', () => {
 });
 
 describe('signOutAfterClear', () => {
+  // The 5 seconds that Sign out waits at most never end: only the work itself can.
+  const noLimit = async (ms: number) => {
+    if (ms === 5_000) await new Promise(() => {});
+  };
+
   it('clears cookies only, tries once, and signs out even when a clear fails', async () => {
     const events: string[] = [];
     const slow = createClearFlow({
@@ -404,7 +424,7 @@ describe('signOutAfterClear', () => {
       clearStorage: () => assert.fail('Sign out keeps the storage'),
       clearing: () => events.push('clearing'),
     });
-    await slow.signOutAfterClear(async () => events.push('sign-out'));
+    await slow.signOutAfterClear(signOut(events));
     assert.deepStrictEqual(events, [
       'clearing',
       'frames close',
@@ -414,20 +434,23 @@ describe('signOutAfterClear', () => {
     ]);
   });
 
-  it('signs out when the state cannot be read or the clear hangs', async () => {
-    const gone = browser([440]);
-    await gone.flow.signOutAfterClear(async () => gone.events.push('sign-out'));
+  it('signs out when the session is gone, or the clear throws or hangs', async () => {
+    const gone = browser([440], { sleep: noLimit });
+    await gone.flow.signOutAfterClear(signOut(gone.events));
     assert.strictEqual(gone.events.at(-1), 'sign-out');
 
-    const events: string[] = [];
-    const hanging = createClearFlow({
-      fetch: () => new Promise(() => {}),
-      sleep: async () => {},
-      clearStorage: async () => true,
-      clearing: () => {},
+    const thrown = browser([], {
+      sleep: noLimit,
+      clearing: () => {
+        throw new DOMException('the channel is closed', 'InvalidStateError');
+      },
     });
-    await hanging.signOutAfterClear(async () => events.push('sign-out'));
-    assert.deepStrictEqual(events, ['sign-out']);
+    await thrown.flow.signOutAfterClear(signOut(thrown.events));
+    assert.deepStrictEqual(thrown.events, ['sign-out']);
+
+    const { flow, events } = browser([], { fetch: () => new Promise(() => {}) });
+    await flow.signOutAfterClear(signOut(events));
+    assert.deepStrictEqual(events, ['clearing', 'frames close', 'sign-out']);
   });
 
   it('goes on to the sign-out of the edge when the own one fails or hangs', async () => {
@@ -438,39 +461,46 @@ describe('signOutAfterClear', () => {
 });
 
 describe('the lock between tabs', () => {
-  const setup = (locks: Pick<LockManager, 'request'>) => {
-    const events: string[] = [];
-    const flow = createClearFlow({
-      fetch: (async () => json(state({}))) as unknown as typeof fetch,
-      sleep: async () => {},
-      clearStorage: async () => true,
-      locks,
-      clearing: () => events.push('clearing'),
-    });
-    return { flow, events };
-  };
-
-  it('runs inside the lock', async () => {
-    const names: string[] = [];
+  it('runs inside the lock, and keeps it while the sign-in leaves the page', async (t) => {
+    const order: string[] = [];
     const locks = {
       request: (async (name: string, _options: LockOptions, run: () => Promise<unknown>) => {
-        names.push(name);
-        return run();
+        order.push(`locked ${name}`);
+        const result = await run();
+        order.push('released');
+        return result;
       }) as LockManager['request'],
     };
-    const { flow, events } = setup(locks);
     const limits: number[] = [];
-    const timeout = mock.method(AbortSignal, 'timeout', (ms: number) => {
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => {
       limits.push(ms);
       return new AbortController().signal;
     });
-    assert.strictEqual(await flow.signInAfterClear(signIn(events)), true);
-    assert.deepStrictEqual(names, ['scout-clear']);
+    const sleep = async (ms: number) => void order.push(`wait ${ms}`);
+    const { flow } = browser([state({})], { locks, sleep });
+    assert.strictEqual(await flow.signInAfterClear(signIn(order)), true);
+    const held = ['locked scout-clear', 'sign-in', 'wait 10000', 'wait 10000', 'released'];
+    assert.deepStrictEqual(order, held);
     assert.strictEqual(limits[0], 40_000);
+    order.length = 0;
+    const late = async () => {
+      order.push('sign-in');
+      await new Promise((_, reject) => setTimeout(() => reject(new Error('late')), 5));
+    };
+    assert.strictEqual(await flow.signInAfterClear(late), false);
+    assert.deepStrictEqual(order, held.toSpliced(3, 1), 'a sign-in without an answer in time');
     limits.length = 0;
-    await flow.signOutAfterClear(signIn(events));
+    order.length = 0;
+    await flow.signOutAfterClear(signOut(order));
+    assert.deepStrictEqual(order, [
+      'locked scout-clear',
+      'wait 250',
+      'wait 5000',
+      'sign-out',
+      'wait 5000',
+      'released',
+    ]);
     assert.strictEqual(limits[0], 5_000);
-    timeout.mock.restore();
   });
 
   it('gives up on a lock that stays taken, except for Sign out', async () => {
@@ -479,13 +509,16 @@ describe('the lock between tabs', () => {
         throw new DOMException('timeout', 'TimeoutError');
       }) as unknown as LockManager['request'],
     };
-    const { flow, events } = setup(locks);
+    const { flow, events } = browser([state({})], { locks });
     assert.strictEqual(await flow.signInAfterClear(signIn(events)), false);
     assert.strictEqual(await flow.openApps(() => {}), 'failed');
     assert.strictEqual(await flow.openHost('x.scout.test'), 'failed');
-    assert.deepStrictEqual(events, []);
-    await flow.signOutAfterClear(signIn(events));
-    assert.deepStrictEqual(events, ['clearing', 'sign-in']);
+    assert.strictEqual(events.length, 0);
+    await flow.signOutAfterClear(signOut(events));
+    assert.deepStrictEqual(
+      events.filter((event) => !event.startsWith('state')),
+      ['clearing', 'frames close', 'sign-out'],
+    );
   });
 
   it('passes on an error from inside the lock', async () => {
@@ -493,7 +526,7 @@ describe('the lock between tabs', () => {
       request: ((_: string, __: LockOptions, run: () => Promise<unknown>) =>
         run()) as LockManager['request'],
     };
-    const { flow } = setup(locks);
+    const { flow } = browser([state({})], { locks });
     await assert.rejects(
       flow.signInAfterClear(async () => {
         throw new Error('boom');

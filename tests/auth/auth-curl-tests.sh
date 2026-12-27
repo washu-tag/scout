@@ -146,6 +146,11 @@ TESTS=(
   minio GET /browser/ 401 "MinIO browser UI"
   minio GET /browser/lake/hl7 401 "MinIO browser HL7 bucket"
 
+  # Clear route of the app hosts (ADR 0051); 401 where launchpad_clear_login_route is false
+  superset GET "/.scout/clear-login?probe=1" 200 "Clear route answers without a sign-in"
+  superset POST /.scout/clear-login 403 "Clear route refuses a POST without Origin"
+  "" GET /.scout/clear-login 401 "No clear route on the launchpad host"
+
   # Keycloak (unprotected — must be accessible for OAuth flows)
   keycloak GET /realms/scout/.well-known/openid-configuration 200 "Keycloak OIDC discovery"
   keycloak GET /realms/scout 200 "Keycloak realm info"

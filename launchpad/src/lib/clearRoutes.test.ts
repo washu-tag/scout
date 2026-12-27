@@ -11,10 +11,10 @@ import { GET as session } from '../app/api/session/route';
 import { POST as signout } from '../app/api/signout/route';
 import {
   catalogHosts,
+  fromLaunchpad,
   launchpadOrigin,
   markerCookie,
   requestHost,
-  sameOrigin,
 } from './clearMarker';
 import { markerAfterClear, type ClearState } from './clearState';
 
@@ -42,6 +42,8 @@ chips:
 );
 
 const saved = { ...process.env };
+// Every warning of the file: the missing edge user is warned of once for each process.
+const logged: string[] = [];
 let warnings: string[];
 let errors: string[];
 beforeEach(() => {
@@ -57,7 +59,10 @@ beforeEach(() => {
   });
   warnings = [];
   errors = [];
-  mock.method(console, 'warn', (line: string) => warnings.push(line));
+  mock.method(console, 'warn', (line: string) => {
+    warnings.push(line);
+    logged.push(line);
+  });
   mock.method(console, 'error', (line: string) => errors.push(line));
 });
 afterEach(() => {
@@ -91,7 +96,7 @@ async function request(
       ...(edge ? { [HEADER]: edge } : {}),
       ...headers,
     },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
   });
 }
 
@@ -108,8 +113,14 @@ const read = async (options: Parameters<typeof request>[1], signin = 0) => {
     body: response.status === 200 ? ((await response.json()) as ClearState) : null,
   };
 };
-const send = async (body: object, options: Parameters<typeof request>[1] = {}) =>
+const send = async (body: object | string, options: Parameters<typeof request>[1] = {}) =>
   POST(await request(`${HOME}/api/clear-state`, { ...options, body }));
+const poll = async (options: Parameters<typeof request>[1]) =>
+  session(await request(HOME, options));
+const setUrl = (url?: string) => {
+  if (url === undefined) delete process.env.NEXTAUTH_URL;
+  else process.env.NEXTAUTH_URL = url;
+};
 const grafana = { host: 'grafana.scout.test', storage: true };
 const extra = { host: 'extra.scout.test', storage: true };
 const tool = { host: 'tool.scout.test', storage: true };
@@ -125,6 +136,9 @@ describe('/api/clear-state', () => {
 
   it('follows two users of one browser', async () => {
     const alice = markerOf(await send(full, { edge: 'Alice' }));
+    const signIn = await read({ user: 'carol', edge: 'alice', marker: alice }, 1);
+    assert.strictEqual(signIn.body?.state, 'done');
+    assert.strictEqual(markerOf(signIn.response), undefined, 'no name of an earlier session');
     const own = await read({ user: 'Alice', edge: 'alice', marker: alice });
     assert.strictEqual(own.body?.state, 'done');
     assert.deepStrictEqual(own.body?.clean, [grafana.host, tool.host, extra.host]);
@@ -142,22 +156,27 @@ describe('/api/clear-state', () => {
   it('answers 503 and writes nothing when the edge names no user', async () => {
     const alice = markerOf(await send(full, { edge: 'alice' }));
     const unnamed = { user: 'alice', marker: alice };
-    warnings = [];
-    for (const options of [unnamed, { ...unnamed, headers: { [HEADER]: '' } }]) {
-      const answers = [
-        (await read(options)).response,
-        (await read(options, 1)).response,
-        await send(full, options),
-        await send({ ...full, signin: false }, options),
-      ];
-      for (const answer of answers) {
-        assert.strictEqual(answer.status, 503);
-        assert.strictEqual(markerOf(answer), undefined);
-        assert.strictEqual(await answer.text(), '');
+    const cases = {
+      'no header': unnamed,
+      'an empty header': { ...unnamed, headers: { [HEADER]: '' } },
+    };
+    for (const [header, options] of Object.entries(cases)) {
+      const answers = {
+        'a read': (await read(options)).response,
+        'a read at sign-in': (await read(options, 1)).response,
+        'a report at sign-in': await send(full, options),
+        'a later report': await send({ ...full, signin: false }, options),
+      };
+      for (const [kind, answer] of Object.entries(answers)) {
+        const name = `${header}, ${kind}`;
+        assert.strictEqual(answer.status, 503, name);
+        assert.strictEqual(markerOf(answer), undefined, name);
+        assert.strictEqual(await answer.text(), '', name);
       }
     }
-    await session(await request(HOME, unnamed));
-    assert.deepStrictEqual(warnings, ['clearing app logins: the edge names no user']);
+    await poll(unnamed);
+    const edge = logged.filter((line) => line.includes('the edge names no user'));
+    assert.deepStrictEqual(edge, ['clearing app logins: the edge names no user']);
   });
 
   it('opens nothing while no edge header is configured', async () => {
@@ -192,6 +211,13 @@ describe('/api/clear-state', () => {
     const { body } = await read({ user: 'alice', edge: 'alice', marker });
     assert.strictEqual(body?.state, 'partial');
     assert.deepStrictEqual(body?.targets, [{ host: 'reports.scout.test', storage: true }]);
+  });
+
+  it('names a host once, also when two tiles and the setting name it', async () => {
+    process.env.LAUNCHPAD_CLEAR_HOSTS = '["grafana.scout.test"]';
+    const marker = markerOf(await send({ ...full, cleared: [tool, extra] }, { edge: 'alice' }));
+    const { body } = await read({ user: 'alice', edge: 'alice', marker });
+    assert.deepStrictEqual(body?.targets, [grafana]);
   });
 
   it('takes its own host from its settings, not from the request', async () => {
@@ -234,18 +260,17 @@ describe('/api/clear-state', () => {
   it('treats an unreadable marker as missing', async () => {
     const other = await encode({ token: { v: 2 }, secret: SECRET, salt: 'scout-cleared' });
     const foreign = await encode({ token: { v: 1, user: 'alice' }, secret: SECRET });
-    for (const marker of ['junk', other, foreign]) {
-      assert.strictEqual(
-        (await read({ user: 'alice', edge: 'alice', marker })).body?.state,
-        'needed',
-      );
+    const markers = { junk: 'junk', 'another version': other, 'a session token': foreign };
+    for (const [name, marker] of Object.entries(markers)) {
+      const { body } = await read({ user: 'alice', edge: 'alice', marker });
+      assert.strictEqual(body?.state, 'needed', name);
     }
   });
 
   it('accepts reports only from the launchpad, and only for hosts it may clear', async () => {
     assert.strictEqual((await send(full, { headers: { origin: 'https://x.test' } })).status, 403);
-    for (const body of [{}, { ...full, cleared: 'x' }, { ...full, full: 1 }])
-      assert.strictEqual((await send(body, { edge: 'bob' })).status, 400);
+    for (const body of [{}, { ...full, cleared: 'x' }, { ...full, full: 1 }, '{'])
+      assert.strictEqual((await send(body, { edge: 'bob' })).status, 400, JSON.stringify(body));
     const sneaky = {
       ...full,
       cleared: [null, grafana, { host: 'keycloak.scout.test', storage: true }],
@@ -262,11 +287,13 @@ describe('/api/clear-state', () => {
   });
 
   it('compares the subject behind an AWS load balancer', async () => {
-    process.env.LAUNCHPAD_EDGE_USER_HEADER = 'x-amzn-oidc-identity';
-    const same = { 'x-amzn-oidc-identity': 'sub-alice' };
-    assert.strictEqual((await read({ user: 'alice', headers: same })).response.status, 200);
-    const other = { 'x-amzn-oidc-identity': 'Sub-alice' };
-    assert.strictEqual((await read({ user: 'alice', headers: other })).response.status, 409);
+    for (const name of ['x-amzn-oidc-identity', 'X-Amzn-Oidc-Identity']) {
+      process.env.LAUNCHPAD_EDGE_USER_HEADER = name;
+      const status = async (subject: string) =>
+        (await read({ user: 'alice', headers: { [name]: subject } })).response.status;
+      assert.strictEqual(await status('sub-alice'), 200, name);
+      assert.strictEqual(await status('Sub-alice'), 409, name);
+    }
   });
 
   it('says so and takes no report while the setting is off', async () => {
@@ -300,6 +327,10 @@ describe('/.scout/clear-login', () => {
     assert.ok(!cookies.join().includes('secret'));
     const storage = await call('grafana.scout.test', '?storage=1');
     assert.strictEqual(storage.headers.get('clear-site-data'), '"cache", "storage"');
+    const odd = await call('grafana.scout.test', '', { cookie: 'auth[token]=secret' });
+    assert.ok(
+      odd.headers.getSetCookie().includes('auth[token]=; Path=/; Max-Age=0; Secure; HttpOnly'),
+    );
   });
 
   const page = async (host: string, query = '') =>
@@ -319,11 +350,11 @@ describe('/.scout/clear-login', () => {
     assert.deepStrictEqual(await probe.json(), { clearRoute: true });
     assert.strictEqual(probe.headers.get('cache-control'), 'no-store');
     for (const name of ['clear-site-data', 'access-control-allow-origin'])
-      assert.strictEqual(probe.headers.get(name), null);
+      assert.strictEqual(probe.headers.get(name), null, name);
     assert.deepStrictEqual(probe.headers.getSetCookie(), []);
     for (const query of ['', '?script=1', '?probe=1'])
       for (const host of ['keycloak.scout.test', 'scout.test', 'x.test'])
-        assert.strictEqual((await page(host, query)).status, 404);
+        assert.strictEqual((await page(host, query)).status, 404, host + query);
   });
 
   it('names only the requested host, whatever a proxy header says', async () => {
@@ -352,15 +383,29 @@ describe('/.scout/clear-login', () => {
     assert.ok(!(await cookies('bob.nb.scout.test')).includes('jupyterhub-user-'));
   });
 
+  it('removes a cookie that the setting names on a path of its own', async () => {
+    process.env.LAUNCHPAD_APP_COOKIES =
+      '[{"host":"chat.scout.test","name":"refresh_token","path":"/api/v1/auths"}]';
+    const cookies = (await call('chat.scout.test')).headers.getSetCookie();
+    assert.ok(cookies.includes('refresh_token=; Path=/api/v1/auths; Max-Age=0; Secure; HttpOnly'));
+  });
+
+  it('answers while the setting is off, so that the edge can be checked first', async () => {
+    process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'false';
+    const probe = await page('grafana.scout.test', '?probe=1');
+    assert.deepStrictEqual(await probe.json(), { clearRoute: true });
+    assert.deepStrictEqual(await (await call('grafana.scout.test')).json(), { cleared: true });
+  });
+
   it('answers 404 on a launchpad without a URL', async () => {
     for (const url of [undefined, 'scout']) {
-      if (url === undefined) delete process.env.NEXTAUTH_URL;
-      else process.env.NEXTAUTH_URL = url;
-      assert.strictEqual((await call('grafana.scout.test')).status, 404);
+      setUrl(url);
+      const name = `URL ${url}`;
+      assert.strictEqual((await call('grafana.scout.test')).status, 404, name);
       for (const query of ['', '?script=1', '?probe=1'])
-        assert.strictEqual((await page('grafana.scout.test', query)).status, 404);
-      assert.strictEqual((await read({ user: 'alice', edge: 'alice' })).response.status, 404);
-      assert.strictEqual((await send(full, { edge: 'alice' })).status, 404);
+        assert.strictEqual((await page('grafana.scout.test', query)).status, 404, name + query);
+      assert.strictEqual((await read({ user: 'alice', edge: 'alice' })).response.status, 404, name);
+      assert.strictEqual((await send(full, { edge: 'alice' })).status, 404, name);
     }
   });
 
@@ -377,69 +422,73 @@ describe('/.scout/clear-login', () => {
       'https://scout.test:8443',
     ]) {
       const foreign = await call('grafana.scout.test', '', { origin });
-      assert.strictEqual(foreign.status, 403);
-      assert.deepStrictEqual(foreign.headers.getSetCookie(), []);
-      assert.strictEqual(foreign.headers.get('access-control-allow-origin'), null);
+      assert.strictEqual(foreign.status, 403, origin);
+      assert.deepStrictEqual(foreign.headers.getSetCookie(), [], origin);
+      assert.strictEqual(foreign.headers.get('access-control-allow-origin'), null, origin);
     }
     for (const host of ['keycloak.scout.test', 'auth.scout.test', 'scout.test', 'x.test'])
-      assert.strictEqual((await call(host)).status, 404);
+      assert.strictEqual((await call(host)).status, 404, host);
   });
 });
 
 describe('sessions', () => {
   it('reports another user at the edge only while the setting is on', async () => {
     const mismatch = { user: 'alice', edge: 'bob' };
-    assert.strictEqual((await session(await request(HOME, mismatch))).status, 409);
+    assert.strictEqual((await poll(mismatch)).status, 409);
     process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'false';
-    assert.strictEqual((await session(await request(HOME, mismatch))).status, 440);
+    assert.strictEqual((await poll(mismatch)).status, 440);
   });
 
   it("follows Keycloak's session for one user", async () => {
     const jwt = { username: 'alice', sub: 'a', refreshToken: 'made-up' };
     const cookie = `__Secure-next-auth.session-token=${await encode({ token: jwt, secret: SECRET })}`;
-    const answers = [
-      () => Response.json({ active: true }),
-      () => Response.json({ active: false }),
-      () => new Response(null, { status: 500 }),
+    const cases: [string, () => Response, number][] = [
+      ['an active session', () => Response.json({ active: true }), 204],
+      ['an ended session', () => Response.json({ active: false }), 440],
+      ['an error from Keycloak', () => new Response(null, { status: 500 }), 503],
     ];
-    for (const [i, status] of [204, 440, 503].entries()) {
-      mock.method(globalThis, 'fetch', async () => answers[i]());
+    for (const [name, answer, status] of cases) {
+      mock.method(globalThis, 'fetch', async () => answer());
       const req = await request(HOME, { edge: 'alice', headers: { cookie } });
-      assert.strictEqual((await session(req)).status, status);
+      assert.strictEqual((await session(req)).status, status, name);
     }
   });
 
   it('signs nobody out when the edge names no user', async () => {
-    for (let i = 0; i < 2; i++)
-      assert.strictEqual((await session(await request(HOME, { user: 'alice' }))).status, 440);
-    assert.deepStrictEqual(warnings, []);
+    for (let i = 0; i < 2; i++) assert.strictEqual((await poll({ user: 'alice' })).status, 440);
+    assert.ok(warnings.length <= 1, 'one warning for each process at most');
   });
 
   it('removes the marker only while the setting is off', async () => {
     const marked = { edge: 'alice', marker: 'x' };
-    assert.strictEqual(markerOf(await session(await request(HOME, marked))), undefined);
+    assert.strictEqual(markerOf(await poll(marked)), undefined);
     process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'false';
-    const response = await session(await request(HOME, marked));
+    const response = await poll(marked);
     assert.strictEqual(response.status, 440);
     assert.strictEqual(markerOf(response), '');
     assert.match(response.headers.getSetCookie()[0], /; Max-Age=0$/);
-    assert.strictEqual(markerOf(await session(await request(HOME, { edge: 'alice' }))), undefined);
+    assert.strictEqual(markerOf(await poll({ edge: 'alice' })), undefined);
   });
 
-  it("removes the load balancer's cookies at Sign out", async () => {
-    const response = await signout();
-    assert.strictEqual((await response.json()).redirectUrl, process.env.OAUTH2_PROXY_SIGN_OUT_URL);
-    assert.strictEqual(response.headers.getSetCookie().length, 4);
+  it("removes the load balancer's cookies at Sign out for the launchpad's own page", async () => {
+    const cookies = async (headers?: Record<string, string>) => {
+      const response = await signout(await request(`${HOME}/api/signout`, { body: {}, headers }));
+      assert.strictEqual(
+        (await response.json()).redirectUrl,
+        process.env.OAUTH2_PROXY_SIGN_OUT_URL,
+      );
+      return response.headers.getSetCookie().length;
+    };
+    assert.strictEqual(await cookies(), 4);
+    for (const origin of ['', 'null', 'https://grafana.scout.test'])
+      assert.strictEqual(await cookies({ origin }), 0, origin);
     process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'false';
-    const off = await signout();
-    process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'true';
-    assert.deepStrictEqual(off.headers.getSetCookie(), []);
+    assert.strictEqual(await cookies(), 0);
   });
 
   it('knows a user whose name is not ASCII, as Node reads the header of the edge', async () => {
     const edge = Buffer.from('jörg').toString('latin1');
-    const statusFor = async (user: string) =>
-      (await session(await request(HOME, { user, edge }))).status;
+    const statusFor = async (user: string) => (await poll({ user, edge })).status;
     // 440: the same user, whose made-up session has no Keycloak token. 409: another user.
     assert.strictEqual(await statusFor('jörg'), 440);
     assert.strictEqual(await statusFor('jorg'), 409);
@@ -449,14 +498,13 @@ describe('sessions', () => {
 describe('clearMarker', () => {
   it('has no origin without a launchpad URL', async () => {
     const own = await request(HOME, {});
-    assert.ok(sameOrigin(own));
+    assert.ok(fromLaunchpad(own));
     for (const url of [undefined, 'scout']) {
-      if (url === undefined) delete process.env.NEXTAUTH_URL;
-      else process.env.NEXTAUTH_URL = url;
-      assert.strictEqual(launchpadOrigin(), null);
-      assert.ok(!sameOrigin(own));
+      setUrl(url);
+      assert.strictEqual(launchpadOrigin(), null, `URL ${url}`);
+      assert.ok(!fromLaunchpad(own), `URL ${url}`);
     }
-    assert.ok(!sameOrigin(new NextRequest(HOME)));
+    assert.ok(!fromLaunchpad(new NextRequest(HOME)));
   });
 
   it('reads the host from the Host header only', () => {

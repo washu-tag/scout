@@ -30,7 +30,7 @@ import {
 } from '@/lib/catalog/shell';
 import type { Origin } from '@/lib/catalog/assemble';
 import { TONES, type ToneName } from '@/lib/catalog/tones';
-import { EVERY_APP, type OpenResult } from '@/lib/clearFlow';
+import { type AppAccess, EVERY_APP, type OpenResult } from '@/lib/clearFlow';
 import type { RenderChip } from '@/lib/catalog/types';
 import { edgeSessionGone, sessionGate, sessionRecovery } from '@/lib/sessionRecovery';
 import {
@@ -39,6 +39,7 @@ import {
   chipAccess,
   claimOnce,
   flowQueue,
+  followsOwnClear,
   userChanged,
   type ShellAccess,
 } from '@/lib/shellAccess';
@@ -125,14 +126,22 @@ function SessionEnded({ siteName, onSignIn }: { siteName: string; onSignIn: () =
   );
 }
 
-function AppNotReady({ app, onRetry }: { app: string; onRetry: () => void }) {
+function AppNotReady({
+  siteName,
+  app,
+  onRetry,
+}: {
+  siteName: string;
+  app: string;
+  onRetry: () => void;
+}) {
   return (
     <div
       role="alert"
       className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-50 p-4 text-center dark:bg-slate-950"
     >
       <p className="text-sm text-slate-600 dark:text-slate-400">
-        Scout couldn&apos;t prepare {app}. Try again.
+        {siteName} couldn&apos;t prepare {app}. Try again.
       </p>
       <button
         type="button"
@@ -211,6 +220,7 @@ export default function ShellClient({
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLElement | null>(null);
   const signingOut = useRef(false);
+  const signOutRef = useRef<() => void>(() => {});
   const lastSession = useRef(session);
   if (session) lastSession.current = session;
   const [ended, setEnded] = useState(false);
@@ -321,7 +331,6 @@ export default function ShellClient({
   // A reload goes through the edge's sign-in when its session is gone. The page that comes back
   // finishes the launchpad's own sign-in too, instead of asking a second time. So does the first
   // check while the tab is seen: whoever opened it is there, and has just come through the edge.
-  const signOutRef = useRef<() => void>(() => {});
   const afterEdgeSignIn = useRef(false);
   const firstLook = useRef(true);
   const reloadThroughEdge = useCallback(() => {
@@ -335,8 +344,7 @@ export default function ShellClient({
 
   const [signInFailed, setSignInFailed] = useState(false);
   const signInToLaunchpad = useCallback(async () => {
-    setSignInFailed(false);
-    const started = await startSignIn(clearsAppLogins).catch(() => false);
+    const started = await startSignIn(clearsAppLogins);
     if (started === 'session') reloadThroughEdge();
     else if (started !== true) {
       setSignInFailed(started === 'failed');
@@ -429,9 +437,8 @@ export default function ShellClient({
   }, [gate, checkSession, signInToLaunchpad]);
 
   // An app opens only on a host that holds no login or storage of an earlier sign-in (ADR 0051).
-  const [access, setAccess] = useState<ShellAccess>(
-    clearsAppLogins && !skipAuth ? 'pending' : EVERY_APP,
-  );
+  const guarded = clearsAppLogins && !skipAuth;
+  const [access, setAccess] = useState<ShellAccess>(guarded ? 'pending' : EVERY_APP);
   const closeApps = useCallback(() => {
     setAccess('pending');
     setLoaded([]);
@@ -445,20 +452,27 @@ export default function ShellClient({
       if (result === 'session') checkSession();
     };
   }, [checkSession]);
-  const openApps = useCallback(() => clearFlow.openApps(setAccess), []);
-  const followApps = useCallback(() => clearFlow.followApps(setAccess), []);
+  const early = useCallback((next: AppAccess) => {
+    if (!signingOut.current) setAccess(next);
+  }, []);
+  const openApps = useCallback(() => clearFlow.openApps(early), [early]);
+  const followApps = useCallback(() => clearFlow.followApps(early), [early]);
   useEffect(() => {
-    if (clearsAppLogins && !skipAuth && gate === 'shell') queue.run(openApps);
-  }, [clearsAppLogins, skipAuth, gate, queue, openApps]);
+    if (guarded && gate === 'shell') queue.run(openApps);
+  }, [guarded, gate, queue, openApps]);
   useEffect(() => {
-    if (!clearsAppLogins || skipAuth) return;
-    return onClearing(closeApps, () => {
+    if (!guarded) return;
+    const follows = (start: (flow: typeof followApps) => void) => () => {
       closeApps();
-      if (!signingOut.current && !endedRef.current) queue.restart(followApps);
-    });
-  }, [clearsAppLogins, skipAuth, closeApps, queue, followApps]);
+      if (!signingOut.current && !endedRef.current) start(followApps);
+    };
+    const ownTab = followsOwnClear(gate, navigator.locks) ? follows(queue.run) : closeApps;
+    return onClearing(ownTab, follows(queue.restart));
+  }, [guarded, gate, closeApps, queue, followApps]);
 
+  const openFrames = opened.filter(({ chip }) => chipAccess(access, chip.href) === 'open');
   const activeAccess = active ? chipAccess(access, active.href) : 'open';
+  const notReady = activeAccess === 'blocked' || activeAccess === 'failed';
   const unknownHost =
     active && activeAccess === 'unknown' ? new URL(active.href).hostname : undefined;
   useEffect(() => {
@@ -705,7 +719,7 @@ export default function ShellClient({
     return (
       <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
         {signInFailed ? (
-          <AppNotReady app="your apps" onRetry={signInToLaunchpad} />
+          <AppNotReady siteName={siteName} app="your apps" onRetry={signInToLaunchpad} />
         ) : ended ? (
           <SessionEnded siteName={siteName} onSignIn={signInAgain} />
         ) : (
@@ -1047,45 +1061,44 @@ export default function ShellClient({
       )}
 
       <main className="relative flex-1 overflow-hidden">
-        {opened
-          .filter(({ chip }) => chipAccess(access, chip.href) === 'open')
-          .map(({ chip, src, load }) => (
-            <iframe
-              key={frameKey(chip.id, load)}
-              ref={(element) => {
-                if (element) frames.current.set(chip.id, element);
-                else frames.current.delete(chip.id);
-              }}
-              src={src}
-              data-load={load}
-              title={chip.title}
-              sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
-              allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
-              aria-hidden={chip.id !== active?.id}
-              onLoad={() => {
-                const next = leaving.current.get(chip.id);
-                leaving.current.delete(chip.id);
-                if (next && Date.now() - next.at < LEAVING_TTL_MS) {
-                  setLocations((current) => ({ ...current, [chip.id]: next.address }));
-                }
-                markLoaded(frameKey(chip.id, load));
-                checkSession();
-              }}
-              className={`absolute inset-0 h-full w-full border-0 bg-white ${
-                chip.id === active?.id ? 'visible' : 'invisible'
-              }`}
-            />
-          ))}
-        {active && (activeAccess === 'blocked' || activeAccess === 'failed') && (
+        {openFrames.map(({ chip, src, load }) => (
+          <iframe
+            key={frameKey(chip.id, load)}
+            ref={(element) => {
+              if (element) frames.current.set(chip.id, element);
+              else frames.current.delete(chip.id);
+            }}
+            src={src}
+            data-load={load}
+            title={chip.title}
+            sandbox={chip.sandbox ? FRAME_SANDBOX : undefined}
+            allow={chip.crossOriginClipboard ? CROSS_ORIGIN_FRAME_ALLOW : FRAME_ALLOW}
+            aria-hidden={chip.id !== active?.id}
+            onLoad={() => {
+              const next = leaving.current.get(chip.id);
+              leaving.current.delete(chip.id);
+              if (next && Date.now() - next.at < LEAVING_TTL_MS) {
+                setLocations((current) => ({ ...current, [chip.id]: next.address }));
+              }
+              markLoaded(frameKey(chip.id, load));
+              checkSession();
+            }}
+            className={`absolute inset-0 h-full w-full border-0 bg-white ${
+              chip.id === active?.id ? 'visible' : 'invisible'
+            }`}
+          />
+        ))}
+        {active && notReady && (
           <AppNotReady
+            siteName={siteName}
             app={activeAccess === 'blocked' ? active.title : 'your apps'}
             onRetry={() => {
               setAccess(accessOnRetry);
-              queue.run(openApps);
+              queue.restart(openApps);
             }}
           />
         )}
-        {active && !activeReady && activeAccess !== 'blocked' && activeAccess !== 'failed' && (
+        {active && !notReady && (!activeReady || activeAccess !== 'open') && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
             <Spinner />
           </div>

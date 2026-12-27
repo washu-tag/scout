@@ -14,6 +14,7 @@ import {
 
 const HOME = 'scout.test';
 const HUB: JupyterHub = { host: 'jupyter.scout.test', basePath: '/', userHosts: true };
+const REFRESH = { host: 'chat.scout.test', name: 'refresh_token', path: '/api/v1/auths' };
 
 // Output of JupyterHub 5.5.5's subdomain_hook_idna and quote() for the same names.
 const JUPYTERHUB_NAMES: [string, string, string][] = [
@@ -36,6 +37,10 @@ const JUPYTERHUB_NAMES: [string, string, string][] = [
   ['1a', '1a', '1a'],
   ['jörg.m', 'u-jrgm--2f26ff2', 'j%C3%B6rg.m'],
   ['é.é', 'u-x--e223e00', '%C3%A9.%C3%A9'],
+  // From _strict_dns_safe_encode of JupyterHub 6.2.0.
+  ['jö--rg', 'u-jrg--36c24b5', 'j%C3%B6--rg'],
+  ['jö-', 'u-j--5046fe5', 'j%C3%B6-'],
+  ['-jö', 'u-j--4b06d2f', '-j%C3%B6'],
 ];
 
 describe('JupyterHub names', () => {
@@ -58,6 +63,9 @@ describe('cookieNames', () => {
     assert.deepStrictEqual(cookieNames(null), []);
     assert.deepStrictEqual(cookieNames(''), []);
     assert.deepStrictEqual(cookieNames('a\r\nSet-Cookie: b=1; ü=1; ok=1'), ['ok']);
+    const odd = ['auth[token]', 'sid:prod', 'a/b@c', '{"x"}', '(y)', '<z>', '?', '\\'];
+    assert.deepStrictEqual(cookieNames(odd.map((name) => `${name}=1`).join('; ')), odd);
+    assert.deepStrictEqual(cookieNames('a,b=1; c\td=1; e\x7f=1; \x00=1'), []);
   });
 });
 
@@ -75,6 +83,8 @@ describe('isClearableHost', () => {
       'grafana.scout.test.evil.com',
       'Grafana.scout.test',
       'grafana.scout.test:8443',
+      '.scout.test',
+      'a..b.scout.test',
       '',
     ])
       assert.ok(!isClearableHost(host, HOME, unframed), host);
@@ -98,6 +108,9 @@ describe('expiredCookies', () => {
   it('expires the hub login on the hub host', () => {
     const cookies = expiredCookies(HUB.host, [], [HUB]);
     assert.ok(cookies.includes('jupyterhub-hub-login=; Path=/hub/; Max-Age=0; Secure; HttpOnly'));
+    const planted =
+      'jupyterhub-hub-login=; Path=/hub/; Domain=jupyter.scout.test; Max-Age=0; Secure; HttpOnly';
+    assert.ok(cookies.includes(planted));
     assert.ok(cookies.includes('_xsrf=; Path=/hub/; Max-Age=0; Secure; HttpOnly'));
     assert.ok(
       cookies.includes(
@@ -151,40 +164,31 @@ describe('expiredCookies', () => {
 });
 
 describe('appCookies', () => {
-  const refresh = { host: 'chat.scout.test', name: 'refresh_token', path: '/api/v1/auths' };
-
   it("removes a cookie on a path of its app, only on that app's host", () => {
     const wanted = 'refresh_token=; Path=/api/v1/auths; Max-Age=0; Secure; HttpOnly';
-    assert.ok(expiredCookies(refresh.host, [], [], undefined, [refresh]).includes(wanted));
+    assert.ok(expiredCookies(REFRESH.host, [], [], undefined, [REFRESH]).includes(wanted));
     assert.strictEqual(
-      expiredCookies('grafana.scout.test', [], [], undefined, [refresh]).length,
+      expiredCookies('grafana.scout.test', [], [], undefined, [REFRESH]).length,
       4,
     );
   });
-
-  it('reads the setting and rejects anything else', () => {
-    assert.deepStrictEqual(appCookies(JSON.stringify([refresh])), [refresh]);
-    assert.deepStrictEqual(appCookies(''), []);
-    for (const bad of ['{', '{}', '[1]', JSON.stringify([{ ...refresh, name: 'a b' }])])
-      assert.throws(() => appCookies(bad), /LAUNCHPAD_APP_COOKIES/);
-    assert.throws(() => appCookies(JSON.stringify([{ ...refresh, path: '/; Domain=x' }])));
-  });
 });
 
-describe('jupyterHubs', () => {
-  it('reads the setting and rejects anything else', () => {
-    assert.deepStrictEqual(jupyterHubs(JSON.stringify([HUB])), [HUB]);
-    assert.deepStrictEqual(jupyterHubs(undefined), []);
-    assert.throws(() => jupyterHubs('{'), /LAUNCHPAD_JUPYTER_HUBS/);
-    assert.throws(() => jupyterHubs('[{"host": 1}]'), /LAUNCHPAD_JUPYTER_HUBS/);
-  });
-});
-
-describe('clearHosts', () => {
-  it('reads the setting and rejects anything else', () => {
-    assert.deepStrictEqual(clearHosts('["a.scout.test"]'), ['a.scout.test']);
-    assert.deepStrictEqual(clearHosts(undefined), []);
-    for (const bad of ['a', '[1]', '["https://a.scout.test"]'])
-      assert.throws(() => clearHosts(bad), /LAUNCHPAD_CLEAR_HOSTS/);
-  });
+describe('list settings', () => {
+  const cookie = (change: object) => JSON.stringify([{ ...REFRESH, ...change }]);
+  const badCookies = ['{', '{}', '[1]', cookie({ name: 'a b' }), cookie({ path: '/; Domain=x' })];
+  const badHosts = ['a', '[1]', '["https://a.scout.test"]'];
+  const settings: [string, (setting?: string) => unknown[], unknown[], string[]][] = [
+    ['LAUNCHPAD_APP_COOKIES', appCookies, [REFRESH], badCookies],
+    ['LAUNCHPAD_JUPYTER_HUBS', jupyterHubs, [HUB], ['{', '[{"host": 1}]']],
+    ['LAUNCHPAD_CLEAR_HOSTS', clearHosts, ['a.scout.test'], badHosts],
+  ];
+  for (const [name, read, good, bad] of settings) {
+    it(`${name}: reads a valid list and rejects anything else`, () => {
+      assert.deepStrictEqual(read(JSON.stringify(good)), good);
+      assert.deepStrictEqual(read(undefined), []);
+      assert.deepStrictEqual(read(''), []);
+      for (const value of bad) assert.throws(() => read(value), new RegExp(name), value);
+    });
+  }
 });

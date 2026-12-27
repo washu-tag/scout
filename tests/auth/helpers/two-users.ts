@@ -1,17 +1,13 @@
 import { expect, type BrowserContext, type Cookie, type Page } from '@playwright/test';
-import { openInLaunchpad, appUser } from './app-user';
+import { appHost, appUser, home, hostname, openInLaunchpad } from './app-user';
 import type { KeycloakAdmin } from './keycloak-admin';
 import { signInAtKeycloak, type TestUser } from './scout-auth';
 
-const CLEAR_ROUTE = '/.scout/clear-login';
+export const CLEAR_ROUTE = '/.scout/clear-login';
 /** Hosts of the smoke test's /etc/hosts name these users, for their notebook hosts. */
 const USERS = { admin: 'app-login-admin', next: 'app-login-next', member: 'app-login-member' };
-export type Role = keyof typeof USERS;
+type Role = keyof typeof USERS;
 export const appLoginUsernames = Object.values(USERS);
-
-const hostname = () => process.env.SCOUT_HOSTNAME!;
-export const home = () => `https://${hostname()}/`;
-export const appHost = (app: string) => `${app}.${hostname()}`;
 
 export function twoUsers(password: string): Record<Role, TestUser & { groups: string[] }> {
   const user = (username: string, ...groups: string[]) => ({ username, password, groups });

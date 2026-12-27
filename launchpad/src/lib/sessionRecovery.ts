@@ -18,6 +18,9 @@ import { REAUTH_REQUIRED } from './keycloakToken';
 export type SessionRecovery = 'none' | 'reload' | 'ask' | 'sign-in' | 'sign-out';
 
 export const USER_MISMATCH = 409;
+// Answers of /api/clear-state: the edge names no user; the clear marker does not fit a cookie.
+export const NO_EDGE_USER = 503;
+export const MARKER_TOO_LARGE = 507;
 
 export function sessionRecovery(
   response: Pick<Response, 'status' | 'type'>,

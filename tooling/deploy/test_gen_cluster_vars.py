@@ -12,7 +12,6 @@ from gen_cluster_vars import (
     build,
     check,
     derive,
-    load_required,
     main,
     render_configmap,
     unquotable,
@@ -21,16 +20,6 @@ from gen_cluster_vars import (
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "fixtures" / "cluster-vars.values.json"
 REQUIRED = HERE.parents[1] / "deploy" / "required-vars.txt"
-
-
-@pytest.fixture
-def values():
-    return json.loads(FIXTURE.read_text())
-
-
-@pytest.fixture
-def required():
-    return load_required(REQUIRED)
 
 
 def test_sizing_computations_exact(values):

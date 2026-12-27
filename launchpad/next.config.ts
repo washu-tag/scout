@@ -25,9 +25,9 @@ const nextConfig: NextConfig = {
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
         ],
       },
-      // The launchpad frames /.scout pages of the app hosts (ADR 0051).
+      // The launchpad frames /.scout/clear-login of the app hosts (ADR 0051).
       {
-        source: '/((?!\\.scout/).*)',
+        source: '/((?!\\.scout/clear-login$).*)',
         headers: [{ key: 'X-Frame-Options', value: 'DENY' }],
       },
     ];

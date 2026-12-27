@@ -806,27 +806,19 @@ export default function UsersClient({
 
   const isAdmin = !!session?.user?.isAdmin;
 
-  // True once a re-auth redirect is kicked off this page load. The panel fires
-  // several /api/users calls at once (schema + rows), so multiple can 440
-  // together; only the first should start the redirect and the rest must no-op —
-  // otherwise the second trips the cross-load guard below and flashes the
-  // "session expired" banner for the moment before signIn() navigates away.
+  // True once this page load has tried a silent sign-in. The panel fires several
+  // /api/users calls at once (schema + rows), so several can 440 together; only the
+  // first one tries, or the next would trip the cross-load guard below.
   const recoveringRef = useRef(false);
 
   const signInAgain = useCallback(async () => {
-    const started = await startSignIn(clearsAppLogins).catch(() => false);
+    const started = await startSignIn(clearsAppLogins);
     if (started === 'session') window.location.reload();
     else if (started !== true) setAuthExpired(true);
   }, [clearsAppLogins]);
 
-  // The session is dead (proxy 440/401) but our next-auth cookie is still present
-  // — a stale refresh token (e.g. signed out elsewhere, killing the SSO but not
-  // this cookie) or one that briefly outlived its SSO — so the no-session
-  // auto-login below won't fire. Re-mint via signIn(): with the 8h cookie cap, the
-  // original all-expired case is handled by cookie expiry + that auto-login, so
-  // whenever THIS path is reachable the oauth2-proxy session is still alive (you
-  // loaded the SPA through it). Keycloak then re-issues silently and the fresh
-  // refresh token replaces the dead one — no manual "Sign in again" step.
+  // The session is dead (proxy 440/401) but our next-auth cookie is still present, so
+  // the no-session sign-in below won't fire. One silent sign-in is tried per page load.
   const recoverFromExpiry = useCallback(() => {
     if (recoveringRef.current) return;
     // Already tried a silent re-auth in a prior load and still landed here with a
@@ -953,7 +945,7 @@ export default function UsersClient({
         )}
       </AppBar>
       <main className="px-8 pt-6 pb-8 content-phone:px-4">
-        {status === 'loading' || !session ? (
+        {status === 'loading' || (!session && !authExpired) ? (
           <Notice>Loading…</Notice>
         ) : authExpired ? (
           <Notice>

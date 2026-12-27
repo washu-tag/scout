@@ -48,15 +48,24 @@ describe('clearState', () => {
   it("clears everything of the earlier user, and that user's notebook login", () => {
     for (const signin of [true, false]) {
       const { state, clean, targets } = clearState(alice, 'bob', signin, context);
-      assert.strictEqual(state, 'needed');
-      assert.deepStrictEqual(clean, []);
-      assert.deepStrictEqual(targets, [
+      const name = `signin ${signin}`;
+      assert.strictEqual(state, 'needed', name);
+      assert.deepStrictEqual(clean, [], name);
+      const hosts = [
         { host: 'grafana.scout.test', storage: true },
         { host: 'jupyter.scout.test', storage: true },
         { host: 'extra.scout.test', storage: true, once: true },
         { host: 'alice.jupyter.scout.test', user: 'alice', storage: true },
-      ]);
+      ];
+      assert.deepStrictEqual(targets, hosts, name);
     }
+  });
+
+  it("clears the earlier user's notebook login on the hub's host when users have no host", () => {
+    const paths = { ...context, hubs: [{ ...context.hubs[0], userHosts: false }] };
+    const { targets } = clearState(alice, 'bob', true, paths);
+    const login = { host: 'jupyter.scout.test', user: 'alice', storage: true };
+    assert.deepStrictEqual(targets.at(-1), login);
   });
 
   it('keeps the storage of the same user at a new sign-in', () => {
@@ -132,25 +141,25 @@ describe('markerAfterClear', () => {
     mock.method(console, 'warn', (line: string) => warnings.push(line));
   });
   afterEach(() => mock.restoreAll());
-  const after = (...args: Parameters<typeof markerAfterClear>) => {
-    const marker = markerAfterClear(...args);
-    assert.ok(typeof marker === 'object', String(marker));
-    return marker;
+  const after = (
+    marker: ClearMarker | null,
+    user: string,
+    username: string | undefined,
+    change: Partial<ClearReport> = {},
+    ctx = context,
+  ) => {
+    const next = markerAfterClear(marker, user, username, report(change), ctx);
+    assert.ok(typeof next === 'object', String(next));
+    return next;
   };
   const grafana = { host: 'grafana.scout.test', storage: true };
   const aliceNotebook = { host: 'alice.jupyter.scout.test', user: 'alice', storage: true };
 
   it('starts a new user with only the hosts whose storage was cleared', () => {
-    const marker = after(
-      alice,
-      'bob',
-      'bob',
-      report({
-        cleared: [grafana, { host: 'extra.scout.test', storage: false }],
-        failed: [{ host: 'jupyter.scout.test', storage: true }, aliceNotebook],
-      }),
-      context,
-    );
+    const marker = after(alice, 'bob', 'bob', {
+      cleared: [grafana, { host: 'extra.scout.test', storage: false }],
+      failed: [{ host: 'jupyter.scout.test', storage: true }, aliceNotebook],
+    });
     assert.deepStrictEqual(marker, {
       v: 1,
       user: 'bob',
@@ -162,18 +171,12 @@ describe('markerAfterClear', () => {
   });
 
   it("keeps the same user's clean hosts when a clear failed", () => {
-    const marker = after(
-      alice,
-      'alice',
-      undefined,
-      report({
-        failed: [
-          { ...grafana, storage: false },
-          { ...aliceNotebook, storage: false },
-        ],
-      }),
-      context,
-    );
+    const marker = after(alice, 'alice', undefined, {
+      failed: [
+        { ...grafana, storage: false },
+        { ...aliceNotebook, storage: false },
+      ],
+    });
     assert.deepStrictEqual(marker.clean, alice.clean);
     assert.deepStrictEqual(marker.pending, []);
     assert.strictEqual(marker.username, 'alice');
@@ -181,48 +184,51 @@ describe('markerAfterClear', () => {
 
   it('adds a host after a partial clear without counting it as a full one', () => {
     const before = { ...alice, clean: ['jupyter'], pending: [oldNotebook] };
-    const marker = after(
-      before,
-      'alice',
-      'alice',
-      report({ full: false, cleared: [grafana, { ...oldNotebook, storage: true }] }),
-      context,
-    );
+    const marker = after(before, 'alice', 'alice', {
+      full: false,
+      cleared: [grafana, { ...oldNotebook, storage: true }],
+    });
     assert.deepStrictEqual(marker.clean, ['jupyter', 'grafana']);
     assert.deepStrictEqual(marker.pending, []);
     assert.strictEqual(marker.clearedAt, alice.clearedAt);
   });
 
   it('keeps the first time of a pending login that failed again', () => {
-    const marker = after(
-      { ...alice, pending: [oldNotebook] },
-      'alice',
-      'alice',
-      report({ full: false, failed: [{ ...oldNotebook, storage: true }] }),
-      context,
-    );
+    const marker = after({ ...alice, pending: [oldNotebook] }, 'alice', 'alice', {
+      full: false,
+      failed: [{ ...oldNotebook, storage: true }],
+    });
     assert.deepStrictEqual(marker.pending, [oldNotebook]);
+
+    const own = { host: 'alice.jupyter.scout.test', user: 'alice', since: NOW - DAY };
+    const next = after({ ...alice, pending: [own] }, 'bob', undefined, {
+      failed: [{ ...own, storage: true }],
+    });
+    assert.deepStrictEqual(next.pending, [own]);
+  });
+
+  it('takes a pending login only for the notebook login it listed itself', () => {
+    const made = [
+      { host: 'x.grafana.scout.test', user: 'nobody', storage: true },
+      { host: 'x.jupyter.scout.test', user: 'alice', storage: true },
+      { host: 'alice.jupyter.scout.test', user: 'nobody', storage: true },
+    ];
+    assert.deepStrictEqual(after(alice, 'bob', 'bob', { failed: made }).pending, []);
+    assert.deepStrictEqual(after(null, 'bob', 'bob', { failed: [aliceNotebook] }).pending, []);
   });
 
   it('refuses a partial report for another user or without a marker', () => {
-    assert.strictEqual(
-      markerAfterClear(alice, 'bob', 'bob', report({ full: false }), context),
-      'other-user',
-    );
-    assert.strictEqual(
-      markerAfterClear(null, 'bob', 'bob', report({ full: false }), context),
-      'other-user',
-    );
+    for (const marker of [alice, null]) {
+      const next = markerAfterClear(marker, 'bob', 'bob', report({ full: false }), context);
+      assert.strictEqual(next, 'other-user', marker ? 'another user' : 'no marker');
+    }
   });
 
   it('adds the own notebook host, and never the one of another user', () => {
-    const marker = after(
-      alice,
-      'alice',
-      'alice',
-      report({ full: false, cleared: [aliceNotebook, { ...oldNotebook, storage: true }] }),
-      context,
-    );
+    const marker = after(alice, 'alice', 'alice', {
+      full: false,
+      cleared: [aliceNotebook, { ...oldNotebook, storage: true }],
+    });
     assert.deepStrictEqual(marker.clean, [...alice.clean, 'alice.jupyter']);
   });
 
@@ -231,22 +237,18 @@ describe('markerAfterClear', () => {
       host: `${label}.scout.test`,
       storage: false,
     }));
-    const marker = after(alice, 'alice', 'alice', report({ failed }), {
-      ...context,
-      catalogHosts: ['grafana.scout.test'],
-    });
+    const one = { ...context, catalogHosts: ['grafana.scout.test'] };
+    const marker = after(alice, 'alice', 'alice', { failed }, one);
     assert.deepStrictEqual(marker.clean, ['grafana', 'jupyter']);
   });
 
   it('keeps the 20 newest clean hosts outside the catalog', () => {
     const opened = Array.from({ length: 20 }, (_, i) => `opened-${i}`);
-    const marker = after(
-      { ...alice, clean: ['opened-0', 'grafana', 'jupyter', ...opened.slice(1)] },
-      'alice',
-      'alice',
-      report({ full: false, cleared: [{ host: 'new.scout.test', storage: true }] }),
-      context,
-    );
+    const before = { ...alice, clean: ['opened-0', 'grafana', 'jupyter', ...opened.slice(1)] };
+    const marker = after(before, 'alice', 'alice', {
+      full: false,
+      cleared: [{ host: 'new.scout.test', storage: true }],
+    });
     assert.deepStrictEqual(marker.clean, ['grafana', 'jupyter', ...opened.slice(1), 'new']);
     const { targets } = clearState(marker, 'bob', true, context);
     assert.strictEqual(targets.length, 2 + 20 + 1);
@@ -254,13 +256,8 @@ describe('markerAfterClear', () => {
 
   it('drops hosts outside the catalog first when the marker is too long', () => {
     const extra = Array.from({ length: 20 }, (_, i) => `${i}-${'x'.repeat(120)}`);
-    const marker = after(
-      { ...alice, clean: [...extra, 'grafana', 'jupyter'], pending: [oldNotebook] },
-      'alice',
-      'alice',
-      report(),
-      context,
-    );
+    const before = { ...alice, clean: [...extra, 'grafana', 'jupyter'], pending: [oldNotebook] };
+    const marker = after(before, 'alice', 'alice');
     assert.ok(JSON.stringify(marker).length <= 2500);
     assert.ok(marker.clean.includes('grafana') && marker.clean.includes('jupyter'));
     assert.ok(!marker.clean.includes(extra[0]) && marker.clean.includes(extra[19]));
@@ -275,7 +272,7 @@ describe('markerAfterClear', () => {
       user: `user-${i}`,
       since: NOW - DAY + i,
     }));
-    const marker = after({ ...alice, pending }, 'alice', 'alice', report(), context);
+    const marker = after({ ...alice, pending }, 'alice', 'alice');
     assert.ok(JSON.stringify(marker).length <= 2500);
     assert.deepStrictEqual(marker.clean, ['grafana', 'jupyter']);
     assert.strictEqual(marker.pending.at(-1)?.user, 'user-59');
@@ -313,6 +310,24 @@ describe('parseReport', () => {
     assert.strictEqual(parse(20, 5, alice), null);
     assert.ok(parse(20, 5, { ...alice, pending: [oldNotebook] }));
     assert.strictEqual(parse(23, 0, null), null);
+  });
+
+  it('drops a target whose host or user is too long to be real', () => {
+    const host = (length: number) => `${'h'.repeat(length - '.scout.test'.length)}.scout.test`;
+    const failed = [
+      { host: host(253), user: 'u'.repeat(255), storage: true },
+      { host: host(254), user: 'dave', storage: true },
+      { host: 'grafana.scout.test', user: 'u'.repeat(256), storage: true },
+      { host: 'grafana.scout.test', user: 'u'.repeat(100_000), storage: true },
+    ];
+    const marker = { ...alice, pending: [oldNotebook] };
+    const parsed = parseReport(report({ failed }), () => true, marker, context)!;
+    assert.deepStrictEqual(
+      parsed.failed.map(({ host, user }) => [host.length, user?.length]),
+      [[253, 255]],
+    );
+    const next = markerAfterClear(marker, 'alice', 'alice', parsed, context) as ClearMarker;
+    assert.deepStrictEqual(next.pending[0], oldNotebook);
   });
 
   it('takes a full clear of every host that has left the catalog', () => {

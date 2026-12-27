@@ -676,14 +676,36 @@ describe('openRequest', () => {
     );
   });
 
-  it("opens a page on a JupyterHub user's server in the notebooks app", () => {
-    assert.strictEqual(
-      open(
-        'https://report-viewer.scout.example.edu',
-        'https://alice.jupyter.scout.example.edu/user/alice/lab',
-      )?.address,
-      '/app/notebooks/user/alice/lab',
-    );
+  it("loads a page on the app's own host at the address asked for", () => {
+    for (const href of [
+      'https://jupyter.scout.example.edu/',
+      'https://jupyter.scout.example.edu/user/alice/lab?x=1#top',
+    ]) {
+      assert.strictEqual(open('https://report-viewer.scout.example.edu', href)?.href, href);
+    }
+  });
+
+  it("loads a page on a JupyterHub user's server from the app's own host, as /open/<host> does", () => {
+    const hub = 'https://jupyter.scout.example.edu';
+    const server = 'https://alice.jupyter.scout.example.edu';
+    const cases: Record<string, [path: string, address: string]> = {
+      'a page': ['/user/alice/lab', '/app/notebooks/user/alice/lab'],
+      'a page with query and hash': [
+        '/user/alice/lab?x=1#top',
+        '/app/notebooks/user/alice/lab?x=1#top',
+      ],
+      'the start page': ['/', '/app/notebooks/'],
+    };
+    for (const [name, [path, address]] of Object.entries(cases)) {
+      const request = open('https://report-viewer.scout.example.edu', `${server}${path}`);
+      assert.deepStrictEqual(
+        { chip: request?.chip.id, address: request?.address, href: request?.href },
+        { chip: 'notebooks', address, href: `${hub}${path}` },
+        name,
+      );
+      const deep = deepPath('notebooks', new URL(address, launchpad));
+      assert.strictEqual(frameUrl(request!.chip, deep), request!.href, `${name}, by its address`);
+    }
   });
 
   it("ignores JupyterHub's per-user hosts, which serve users' own content", () => {

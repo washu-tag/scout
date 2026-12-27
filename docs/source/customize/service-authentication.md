@@ -43,6 +43,10 @@ If your app requires any endpoints to be unauthenticated (e.g. favicons, any pub
 :::
 
 :::{note}
+A site that clears app logins ({ref}`App Logins on a Shared Browser <launchpad-app-logins>`) does so for your app before a user signs in and at Sign out, if your app has a launchpad tile and its host is directly under the Scout host. The launchpad expires every cookie of your app that has `Path=/` and either no `Domain` or your app's host as `Domain`, and empties your host's browser storage when another user signs in. A login cookie with another `Path` and no `Domain` needs an entry in the site's `launchpad_app_cookies` (GitOps: `auth.appCookies`), so name it in your install notes. Any other login cookie stays in the browser. If your app's pages send requests in the background, and your app answers 401 to them once its login is gone, put those paths on a second Ingress with the `oauth2-proxy-auth` middleware and without `oauth2-proxy-error`, which answers a 401 with the sign-in page and so ends the user's Scout sign-in.
+:::
+
+:::{note}
 OAuth2 Proxy adds an `X-Auth-Request-Preferred-Username` header, naming the logged-in user, to every request it lets through. If your app trusts that header, you must also ship a NetworkPolicy that only admits traffic from Traefik. Otherwise any pod in the cluster can call your Service directly and set the header to any username it likes. See the example app's [networkpolicy.yaml](https://github.com/washu-tag/scout/tree/main/examples/on-prem-pluggable-app/templates/networkpolicy.yaml). As with the middleware names, the Traefik namespace is site-specific.
 :::
 

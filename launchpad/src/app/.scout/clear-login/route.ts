@@ -7,14 +7,14 @@ import {
   isClearableHost,
   jupyterHubs,
 } from '@/lib/clearLogin';
-import { launchpadOrigin, requestHost, sameOrigin } from '@/lib/clearMarker';
+import { fromLaunchpad, launchpadOrigin, requestHost } from '@/lib/clearMarker';
 import { storagePage, storageScript } from '@/lib/clearStorage';
 
 export const dynamic = 'force-dynamic';
 
 const empty = (status: number) => new NextResponse(null, { status });
 
-// The edge sends this path of every app host here, so an answer can remove that host's login and
+// The edge sends this path of every app host here, so an answer can clear that host's login and
 // storage (ADR 0051). No request needs a session: a clear runs after a sign-in has ended.
 function appHost(req: NextRequest, launchpad: URL): string | null {
   const host = requestHost(req);
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const launchpad = launchpadOrigin();
   if (!launchpad) return empty(404);
-  if (!sameOrigin(req)) return empty(403);
+  if (!fromLaunchpad(req)) return empty(403);
   const host = appHost(req, launchpad);
   if (!host) return empty(404);
   const query = req.nextUrl.searchParams;

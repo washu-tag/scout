@@ -12,70 +12,53 @@
     grafana_namespace: monitoring
     superset_namespace: analytics
     scout_extractor_namespace: extractor
-    grafana:
-      &grafana {
-        kind: Ingress,
-        metadata:
-          {
-            name: grafana,
-            annotations:
-              {
-                traefik.ingress.kubernetes.io/router.middlewares: kube-system-oauth2-proxy-error@kubernetescrd,
-              },
-          },
-        spec: { rules: [{ host: grafana.scout.example.com }] },
-      }
-    superset:
-      &superset {
-        kind: Ingress,
-        metadata:
-          {
-            name: superset,
-            annotations:
-              {
-                traefik.ingress.kubernetes.io/router.middlewares: kube-system-oauth2-proxy-error@kubernetescrd,
-              },
-          },
-        spec: { rules: [{ host: superset.scout.example.com }] },
-      }
-    temporal: &temporal
+    grafana: &grafana
       kind: Ingress
       metadata:
-        name: temporal-web
-        annotations:
+        name: grafana
+        annotations: &sign_in
           traefik.ingress.kubernetes.io/router.middlewares: kube-system-oauth2-proxy-error@kubernetescrd
+      spec: { rules: [{ host: grafana.scout.example.com }] }
+    superset: &superset
+      kind: Ingress
+      metadata: { name: superset, annotations: *sign_in }
+      spec: { rules: [{ host: superset.scout.example.com }] }
+    temporal: &temporal
+      kind: Ingress
+      metadata: { name: temporal-web, annotations: *sign_in }
       spec: { rules: [{ host: temporal.scout.example.com }] }
-    temporal_without_sign_in:
-      &temporal_without_sign_in {
-        kind: Ingress,
-        metadata: { name: temporal-web },
-        spec: { rules: [{ host: temporal.scout.example.com }] },
-      }
-    other:
-      &other {
-        kind: Ingress,
-        metadata: { name: prometheus },
-        spec: { rules: [{ host: prometheus.scout.example.com }] },
-      }
   tasks:
     - name: Run the role's check against each cluster
       ansible.builtin.include_tasks: launchpad-clear-app-logins-case.yaml
       loop:
         - name: no app installed
-          objects: { Ingress/monitoring/prometheus: *other }
+          objects:
+            Ingress/monitoring/prometheus:
+              kind: Ingress
+              metadata: { name: prometheus }
+              spec: { rules: [{ host: prometheus.scout.example.com }] }
         - name: every app with its background route
           objects:
             Ingress/monitoring/grafana: *grafana
             Ingress/monitoring/grafana-api:
-              { kind: Ingress, metadata: { name: grafana-api }, spec: { rules: [] } }
+              &grafana_api { kind: Ingress, metadata: { name: grafana-api }, spec: { rules: [] } }
             Ingress/analytics/superset: *superset
             Ingress/analytics/superset-api:
               { kind: Ingress, metadata: { name: superset-api }, spec: { rules: [] } }
             Ingress/extractor/temporal-web: *temporal
             Ingress/extractor/temporal-web-api:
               { kind: Ingress, metadata: { name: temporal-web-api }, spec: { rules: [] } }
+        - name: Grafana with its background route beside an Ingress without rules
+          objects:
+            Ingress/monitoring/grafana: *grafana
+            Ingress/monitoring/grafana-api: *grafana_api
+            Ingress/monitoring/site: { kind: Ingress, metadata: { name: site }, spec: {} }
         - name: Temporal without a sign-in of its own
-          objects: { Ingress/extractor/temporal-web: *temporal_without_sign_in }
+          objects:
+            Ingress/extractor/temporal-web:
+              kind: Ingress
+              metadata: { name: temporal-web }
+              spec: { rules: [{ host: temporal.scout.example.com }] }
         - name: Grafana without
           objects: { Ingress/monitoring/grafana: *grafana }
           fails: make install-monitor
@@ -105,7 +88,13 @@
           - _check.when == 'launchpad_clear_app_logins | bool'
           - _defaults.launchpad_clear_app_logins is true
           - _defaults.launchpad_clear_login_route is true
+          - "['enabled', 'host'] is subset(_values.clearLoginRoute.keys())"
+          - _values.clearLoginRoute.excludedHosts | select('search', 'keycloak_subdomain') | list | length == 1
+          - _values.clearLoginRoute.excludedHosts | select('search', 'oauth2_proxy_subdomain') | list | length == 1
+          - _values.auth.edgeUserHeader == 'X-Auth-Request-Preferred-Username'
+          - "['clearAppLogins', 'jupyterHubs', 'appCookies', 'clearMarkersSince'] is subset(_values.auth.keys())"
       vars:
+        _values: '{{ _deploy.vars.helm_chart_values }}'
         _role: '{{ playbook_dir }}/../../../roles/launchpad'
         _tasks: "{{ lookup('file', _role ~ '/tasks/deploy.yaml') | from_yaml }}"
         _defaults: "{{ lookup('file', _role ~ '/defaults/main.yaml') | from_yaml }}"

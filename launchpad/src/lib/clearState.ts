@@ -7,6 +7,9 @@ const PENDING_MS = 14 * 24 * 3600_000;
 const MARKER_BYTES = 2500;
 // Clean hosts that the catalog does not name, opened through a link.
 const MAX_OPENED = 20;
+// The longest DNS name and the longest Keycloak username.
+const HOST_LENGTH = 253;
+const USER_LENGTH = 255;
 
 export interface ClearTarget {
   host: string;
@@ -24,7 +27,7 @@ export interface NotebookHost {
   user?: string;
 }
 
-export interface PendingTarget {
+interface PendingTarget {
   host: string;
   user: string;
   since: number;
@@ -49,10 +52,8 @@ export interface ClearContext {
   now: number;
 }
 
-export type ClearStateName = 'off' | 'needed' | 'partial' | 'done';
-
 export interface ClearState {
-  state: ClearStateName;
+  state: 'off' | 'needed' | 'partial' | 'done';
   // Hosts whose app may open.
   clean: string[];
   targets: ClearTarget[];
@@ -167,11 +168,18 @@ export function markerAfterClear(
   const opened = clean.filter((label) => !site.includes(label));
   const oldest = opened.slice(0, Math.max(0, opened.length - MAX_OPENED));
   const kept = livePending(marker, context.now);
-  const added = report.failed.flatMap((target) =>
-    target.user === undefined || isOwn(target) || kept.some((old) => sameTarget(old, target))
-      ? []
-      : [{ host: target.host, user: target.user, since: context.now }],
-  );
+  const last = marker?.username;
+  const logins =
+    last && last !== own
+      ? context.hubs.map((hub) => ({ host: jupyterUserHost(hub, last), user: last }))
+      : [];
+  const added = logins
+    .filter(
+      (login) =>
+        report.failed.some((target) => sameTarget(target, login)) &&
+        !kept.some((old) => sameTarget(old, login)),
+    )
+    .map((login) => ({ ...login, since: context.now }));
   return trimmed(
     {
       v: 1,
@@ -204,7 +212,8 @@ function trimmed(marker: ClearMarker, site: string[]): ClearMarker | 'too-large'
 function parseTargets(value: unknown[], clearable: (host: string) => boolean): ClearTarget[] {
   return value.flatMap((entry) => {
     const { host, user, storage } = (entry ?? {}) as Record<string, unknown>;
-    if (typeof host !== 'string' || !clearable(host)) return [];
+    if (typeof host !== 'string' || host.length > HOST_LENGTH || !clearable(host)) return [];
+    if (typeof user === 'string' && user.length > USER_LENGTH) return [];
     return [{ host, ...(typeof user === 'string' ? { user } : {}), storage: storage === true }];
   });
 }

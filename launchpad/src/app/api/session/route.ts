@@ -2,8 +2,8 @@ import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   clearsAppLogins,
+  edgeIdentity,
   edgeUserDiffers,
-  edgeUserMissing,
   hasMarker,
   markerCookie,
   warnEdgeUserMissing,
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
 
 async function sessionStatus(req: NextRequest): Promise<number> {
   const jwt = await getToken({ req });
-  if (edgeUserMissing(req)) warnEdgeUserMissing();
+  if (clearsAppLogins() && !edgeIdentity(req)) warnEdgeUserMissing();
   if (edgeUserDiffers(req, jwt)) return USER_MISMATCH;
   const active = jwt ? await ssoSessionActive(jwt) : false;
   if (active === null) return 503;

@@ -2,36 +2,43 @@
 an app's own 401 on these paths must not reach the oauth2-proxy-error middleware, which
 would end the user's Scout sign-in."""
 
-import shutil
-
 import pytest
 import yaml
 
+from test_clear_login_aws import needs_flux
 from test_valkey_endpoints import DEPLOY, flux_render
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("flux") is None, reason="flux required; validate-deploy installs it"
-)
-
+ROLES = DEPLOY.parent / "ansible/roles"
 MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
-APPS = {
-    "superset": {
-        "name": "superset-api",
-        "foundation": "scout-analytics-foundation",
-        "paths": ["/api/", "/superset/explore_json/"],
-        "service": {"name": "superset", "port": {"number": 8088}},
-    },
-    "temporal": {
-        "name": "temporal-web-api",
-        "foundation": "scout-extractor-foundation",
-        "paths": ["/api/", "/auth/refresh"],
-        "service": {"name": "temporal-web", "port": {"number": 8080}},
-    },
+FOUNDATIONS = {
+    "superset": "scout-analytics-foundation",
+    "temporal": "scout-extractor-foundation",
 }
 
 
 def chain(annotations):
     return [m.strip() for m in annotations[MIDDLEWARES].split(",")]
+
+
+def routes(ingress):
+    (rule,) = ingress["spec"]["rules"]
+    return [(p["path"], p["pathType"], p["backend"]) for p in rule["http"]["paths"]]
+
+
+def role_ingress(app):
+    """The Ingress that the Ansible role of the app makes for the same requests."""
+    (task,) = yaml.safe_load((ROLES / app / "tasks/api_ingress.yaml").read_text())
+    return task["kubernetes.core.k8s"]["definition"]
+
+
+def test_the_base_routes_the_paths_of_the_ansible_roles():
+    """Of every app that deploy/ installs: today not Grafana, the third role with such paths."""
+    apps = [p.parts[-3] for p in ROLES.glob("*/tasks/api_ingress.yaml")]
+    roles = [role_ingress(app) for app in apps if (DEPLOY / "base" / app).is_dir()]
+    base = (DEPLOY / "base/edge-on-prem/app-api-routes.yaml").read_text()
+    assert {d["metadata"]["name"]: routes(d) for d in yaml.safe_load_all(base)} == {
+        role["metadata"]["name"]: routes(role) for role in roles
+    }
 
 
 def page_ingress(app):
@@ -42,14 +49,15 @@ def page_ingress(app):
     return edge["metadata"]["namespace"], values.get("web", values)["ingress"]
 
 
-@pytest.mark.parametrize("app", APPS)
+@needs_flux
+@pytest.mark.parametrize("app", FOUNDATIONS)
 def test_background_requests_skip_the_sign_in_page(app):
-    want = APPS[app]
+    role = role_ingress(app)
     docs = flux_render("modes/on-prem/edge.yaml", "edge-on-prem")
     ingress = next(
         d
         for d in docs
-        if d["kind"] == "Ingress" and d["metadata"]["name"] == want["name"]
+        if d["kind"] == "Ingress" and d["metadata"]["name"] == role["metadata"]["name"]
     )
     namespace, page = page_ingress(app)
     page_chain = chain(page["annotations"])
@@ -58,14 +66,11 @@ def test_background_requests_skip_the_sign_in_page(app):
 
     assert ingress["metadata"]["namespace"] == namespace
     assert ingress["spec"]["ingressClassName"] == "traefik"
-    (rule,) = ingress["spec"]["rules"]
-    assert [rule["host"]] == page["hosts"]
-    assert [
-        (p["path"], p["pathType"], p["backend"]) for p in rule["http"]["paths"]
-    ] == [(path, "Prefix", {"service": want["service"]}) for path in want["paths"]]
+    assert [rule["host"] for rule in ingress["spec"]["rules"]] == page["hosts"]
+    assert routes(ingress) == routes(role)
 
 
 def test_the_edge_waits_for_the_namespaces_of_the_ingresses():
     ks = yaml.safe_load((DEPLOY / "modes/on-prem/edge.yaml").read_text())
     waits = {d["name"] for d in ks["spec"]["dependsOn"]}
-    assert waits >= {app["foundation"] for app in APPS.values()}
+    assert waits >= set(FOUNDATIONS.values())

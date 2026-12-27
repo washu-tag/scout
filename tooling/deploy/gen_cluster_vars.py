@@ -59,12 +59,17 @@ DEFAULTS = {
     "valkey_scheme": "redis",
 }
 
-# Only the on-prem edge sends the clear route to the launchpad by default (ADR 0051).
-CLEAR_APP_LOGINS = {"on-prem": "true", "aws": "false"}
-
-# aws gives each app host a load balancer of its own through its IngressClass, which only the
-# site knows; nothing reads these keys on-prem.
+# Only the on-prem edge sends the clear route to the launchpad by default (ADR 0051). aws
+# gives each app host a load balancer of its own through its IngressClass, which only the
+# site knows; nothing reads the class keys on-prem.
 ALB_CLASSES = ("superset_alb_class", "temporal_alb_class")
+MODE_DEFAULTS = {
+    "on-prem": {
+        "launchpad_clear_app_logins": "true",
+        **dict.fromkeys(ALB_CLASSES, "alb"),
+    },
+    "aws": {"launchpad_clear_app_logins": "false"},
+}
 
 # Names people see, trimmed as scout_common does, with an empty product_name XNAT. Each
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
@@ -188,12 +193,19 @@ def build(values: dict, required: list) -> dict:
     required var straight from the input (stringified, ConfigMap data is strings;
     a list becomes the comma-separated form the charts take).
     """
-    values = {**DEFAULTS, **values}
-    values.setdefault(
-        "launchpad_clear_app_logins", CLEAR_APP_LOGINS.get(values["service_mode"])
-    )
-    if values["service_mode"] == "on-prem":
-        values = {**dict.fromkeys(ALB_CLASSES, "alb"), **values}
+    mode = values.get("service_mode")
+    if mode not in MODE_DEFAULTS:
+        raise SystemExit(
+            "service_mode must be {}, not {!r}".format(" or ".join(MODE_DEFAULTS), mode)
+        )
+    # An empty class would apply the app's Ingresses without one: it counts as missing.
+    values = {
+        k: v for k, v in values.items() if k not in ALB_CLASSES or str(v or "").strip()
+    }
+    values = {**DEFAULTS, **MODE_DEFAULTS[mode], **values}
+    clear = values["launchpad_clear_app_logins"]
+    if isinstance(clear, bool):  # the launchpad chart takes only true and false
+        values["launchpad_clear_app_logins"] = str(clear).lower()
     for key, default in SITE_NAMES.items():
         if key in values:
             values[key] = str(values[key]).strip() or default

@@ -1,16 +1,26 @@
+import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
-import { appFrame, appUser, openInLaunchpad } from '../helpers/app-user';
+import {
+  appFrame,
+  appHost,
+  appNames,
+  appUser,
+  home,
+  hostname,
+  openInLaunchpad,
+  TEMPORAL_LOGIN,
+} from '../helpers/app-user';
 import { KeycloakAdmin } from '../helpers/keycloak-admin';
 import { restartState } from '../helpers/restart-state';
 import {
-  appHost,
+  appLoginUsernames,
   appShows,
   cleanUpUsers,
+  CLEAR_ROUTE,
   cookiesOf,
   expireSignIn,
   fakeClears,
   followSignIn,
-  home,
   ownPage,
   recordClears,
   refusePosts,
@@ -20,19 +30,21 @@ import {
 } from '../helpers/two-users';
 
 // ADR 0051: in one browser, an app never opens as the user who was there before.
-const hostname = process.env.SCOUT_HOSTNAME!;
-const { admin, next, member } = twoUsers(process.env.TEST_USER_PASSWORD!);
+// A password of this run only: a killed run leaves administrators nobody can sign in as.
+const { admin, next, member } = twoUsers(randomUUID());
 const deployed = (process.env.AUTH_TEST_SUBDOMAINS ?? '').split(',').map((sub) => sub.trim());
 const side = (...apps: string[]) => apps.filter((app) => deployed.includes(app));
-const apps = side('superset', 'chat', 'minio', 'jupyter', 'grafana', 'xnat', 'data-explorer');
+const apps = side(...appNames);
 // One app for the cases that do not depend on the app, and one that must stay unaffected.
 const [app, other] = side('grafana', 'superset', 'jupyter', 'chat', 'data-explorer', 'xnat');
-const TILE_ALERT = /Scout couldn't prepare/;
 
-const alert = (page: Page) => page.getByRole('alert').filter({ hasText: TILE_ALERT });
+const alert = (page: Page) => page.getByRole('alert').filter({ hasText: /couldn't prepare/ });
 const retry = (page: Page) => page.getByRole('button', { name: 'Retry' });
-const appFrames = (page: Page) =>
-  page.frames().filter((frame) => apps.some((name) => frame.url().includes(`//${appHost(name)}`)));
+const appFrames = (page: Page) => apps.flatMap((name) => appFrame(page, name) ?? []);
+// Temporal keeps its login in its host's storage; a page there that is not Temporal's sees it
+// without a new sign-in.
+const temporalLogin = (tab: Page) =>
+  tab.evaluate((key) => localStorage.getItem(key) !== null, TEMPORAL_LOGIN);
 
 test.describe('App logins follow the Scout sign-in', () => {
   // One worker: every test signs in as the same users, whom the hooks create and clean up.
@@ -42,22 +54,14 @@ test.describe('App logins follow the Scout sign-in', () => {
   test.beforeAll(async () => {
     if (!app || !other) throw new Error('AUTH_TEST_SUBDOMAINS names fewer than two apps');
     const keycloak = new KeycloakAdmin();
-    for (const { groups, ...user } of [admin, next, member]) {
-      const names = { firstName: 'App', lastName: 'Login' };
-      await keycloak.createUser({
-        ...user,
-        ...names,
-        groups,
-        email: `${user.username}@${hostname}`,
-      });
+    for (const user of [admin, next, member]) {
+      const email = `${user.username}@${hostname()}`;
+      await keycloak.createUser({ ...user, firstName: 'App', lastName: 'Login', email });
     }
   });
 
   test.afterAll(async () => {
-    await cleanUpUsers(
-      new KeycloakAdmin(),
-      [admin, next, member].map(({ username }) => username),
-    );
+    await cleanUpUsers(new KeycloakAdmin(), appLoginUsernames);
   });
 
   test('control: an app shows the earlier user when nothing is cleared', async ({ page }) => {
@@ -69,32 +73,30 @@ test.describe('App logins follow the Scout sign-in', () => {
     await appShows(page, app, admin.username);
   });
 
-  test('after Sign out, every app shows the next user', async ({ page }) => {
-    await signIn(page, admin);
-    for (const name of apps) await appShows(page, name, admin.username);
-    await signOut(page);
-    await signIn(page, next);
-    for (const name of apps) await appShows(page, name, next.username);
-  });
-
-  test('after an expired sign-in, every app shows the next user', async ({ page }) => {
-    await signIn(page, admin);
-    for (const name of apps) await appShows(page, name, admin.username);
-    await expireSignIn(page.context());
-    await signIn(page, next);
-    for (const name of apps) await appShows(page, name, next.username);
-  });
+  for (const [how, end] of [
+    ['Sign out', signOut],
+    ['an expired sign-in', (page: Page) => expireSignIn(page.context())],
+  ] as const) {
+    test(`after ${how}, every app shows the next user`, async ({ page }) => {
+      await signIn(page, admin);
+      for (const name of apps) await appShows(page, name, admin.username);
+      await end(page);
+      await signIn(page, next);
+      for (const name of apps) await appShows(page, name, next.username);
+    });
+  }
 
   test('after a browser restart, an app with a lasting login shows the next user', async ({
     page,
     browser,
   }, testInfo) => {
     const lasting = side('grafana', 'chat');
+    test.skip(lasting.length === 0, 'neither Grafana nor Chat is deployed');
     await signIn(page, admin);
     for (const name of lasting) await appShows(page, name, admin.username);
     const before = await page.context().storageState();
     const context = await browser.newContext({
-      storageState: restartState(before, hostname, [], { keepLaunchpadSession: false }),
+      storageState: restartState(before, hostname(), [], { keepLaunchpadSession: false }),
       ignoreHTTPSErrors: testInfo.project.use.ignoreHTTPSErrors,
     });
     for (const name of lasting) {
@@ -112,7 +114,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     await expireSignIn(page.context());
     await signIn(page, next, `https://${appHost(app)}/`);
     expect(await appUser(page, app)).toBe(next.username);
-    expect(new URL(page.url()).host).toBe(hostname);
+    expect(new URL(page.url()).host).toBe(hostname());
   });
 
   test('the logins of apps that the next user never opens are gone', async ({ page }) => {
@@ -124,6 +126,8 @@ test.describe('App logins follow the Scout sign-in', () => {
       expect(cookies, `${name} has a login`).not.toEqual([]);
       values[name] = cookies.map((cookie) => cookie.value);
     }
+    const tab = apps.includes('temporal') ? await ownPage(page.context(), 'temporal') : null;
+    if (tab) expect(await temporalLogin(tab), 'temporal has a stored login').toBe(true);
     await expireSignIn(page.context());
     // Not an administrator: has no tile for Grafana or MinIO.
     await signIn(page, member);
@@ -134,6 +138,8 @@ test.describe('App logins follow the Scout sign-in', () => {
           .map((cookie) => cookie.name);
       await expect.poll(left, { message: `${name} cookies of the earlier user` }).toEqual([]);
     }
+    const earlier = { message: 'temporal login of the earlier user' };
+    if (tab) await expect.poll(() => temporalLogin(tab), earlier).toBe(false);
   });
 
   test('the same user keeps the browser storage of an app over Sign out', async ({ page }) => {
@@ -174,7 +180,7 @@ test.describe('App logins follow the Scout sign-in', () => {
   }) => {
     await signIn(page, admin);
     await appShows(page, app, admin.username);
-    const allow = await refusePosts(context, `https://${appHost(app)}/.scout/clear-login**`);
+    const allow = await refusePosts(context, `https://${appHost(app)}${CLEAR_ROUTE}**`);
     await expireSignIn(context);
     await signIn(page, next);
     await appShows(page, other, next.username);
@@ -207,7 +213,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     await appShows(page, app, admin.username);
     const second = await context.newPage();
     const open: number[] = [];
-    await context.route('**/.scout/clear-login**', async (route) => {
+    await context.route(`**${CLEAR_ROUTE}**`, async (route) => {
       if (route.request().method() === 'POST') open.push(appFrames(page).length);
       await route.fallback();
     });
@@ -232,6 +238,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     context,
   }) => {
     const [old] = side('grafana', 'superset');
+    test.skip(!old, 'neither Grafana nor Superset is deployed');
     await signIn(page, admin);
     await appShows(page, old, admin.username);
     const tab = await ownPage(context, old);

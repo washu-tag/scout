@@ -28,7 +28,12 @@ describe('badClearSetting', () => {
       ['LAUNCHPAD_JUPYTER_HUBS', '{'],
       ['LAUNCHPAD_JUPYTER_HUBS', '[{"host":"a/b","basePath":"/","userHosts":true}]'],
       ['LAUNCHPAD_JUPYTER_HUBS', '[{"host":"a","basePath":"x","userHosts":true}]'],
+      [
+        'LAUNCHPAD_JUPYTER_HUBS',
+        '[{"host":"jupyter.elsewhere.test","basePath":"/","userHosts":true}]',
+      ],
       ['LAUNCHPAD_APP_COOKIES', '[{"host":"a","name":"b;c","path":"/"}]'],
+      ['LAUNCHPAD_APP_COOKIES', '[{"host":"chat.elsewhere.test","name":"b","path":"/"}]'],
       ['LAUNCHPAD_CLEAR_HOSTS', '["reports.elsewhere.test"]'],
       ['LAUNCHPAD_CLEAR_HOSTS', '["scout.test"]'],
       ['LAUNCHPAD_CLEAR_MARKERS_SINCE', 'yesterday'],
@@ -52,9 +57,10 @@ describe('badClearSetting', () => {
   });
 
   it('needs the launchpad URL and the edge header only while the switch is on', () => {
-    assert.strictEqual(check({ NEXTAUTH_URL: undefined }), 'NEXTAUTH_URL');
-    assert.strictEqual(check({ NEXTAUTH_URL: 'scout' }), 'NEXTAUTH_URL');
-    assert.strictEqual(check({ LAUNCHPAD_EDGE_USER_HEADER: '' }), 'LAUNCHPAD_EDGE_USER_HEADER');
+    for (const NEXTAUTH_URL of [undefined, 'scout', 'scout.test:443', 'http://scout.test'])
+      assert.strictEqual(check({ NEXTAUTH_URL }), 'NEXTAUTH_URL', String(NEXTAUTH_URL));
+    for (const LAUNCHPAD_EDGE_USER_HEADER of ['', 'X-User:', 'X User'])
+      assert.strictEqual(check({ LAUNCHPAD_EDGE_USER_HEADER }), 'LAUNCHPAD_EDGE_USER_HEADER');
     const off = { LAUNCHPAD_CLEAR_APP_LOGINS: 'false', NEXTAUTH_URL: undefined };
     assert.strictEqual(check({ ...off, LAUNCHPAD_EDGE_USER_HEADER: '' }), null);
   });

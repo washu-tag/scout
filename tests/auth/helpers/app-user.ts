@@ -13,7 +13,7 @@ interface Answer {
 }
 
 interface App {
-  /** The page that openApp loads. */
+  /** The page of the app that the tests load. */
   path: string;
   /** What the signed-in app is asked, from inside its frame: an API path or a localStorage key. */
   source: { api: string; plainText?: boolean } | { storage: string };
@@ -27,25 +27,19 @@ interface App {
   signInButton?: RegExp;
 }
 
+export const TEMPORAL_LOGIN = 'AuthUser';
+
 const APPS: Record<string, App> = {
   superset: {
     path: '/',
     source: { api: '/api/v1/me/' },
     username: (me) => me.result?.username,
   },
-  grafana: { path: '/', source: { api: '/api/user' }, username: (user) => user.login },
-  // The Hub's home page stays on the Hub's host when the user's notebook server runs.
-  jupyter: { path: '/hub/home', source: { api: '/hub/api/user' }, username: (user) => user.name },
-  // Open WebUI knows no username; the test users' emails are <username>@<domain>.
+  // Open WebUI knows no username, only the email of the Keycloak user.
   chat: {
     path: '/',
     source: { api: '/api/v1/auths/' },
-    username: (user) => user.email?.split('@')[0],
-  },
-  temporal: {
-    path: '/auth/sso',
-    source: { storage: 'AuthUser' },
-    username: ({ accessToken }) => accessToken && claims(accessToken).preferred_username,
+    username: (user) => user.email && new KeycloakAdmin().getUsernameByEmail(user.email),
   },
   // The console's session names no user; its refresh token carries the Keycloak user ID.
   minio: {
@@ -57,6 +51,16 @@ const APPS: Record<string, App> = {
       return token && new KeycloakAdmin().getUsername(claims(token).sub);
     },
     signInButton: /SSO/,
+  },
+  // The Hub's home page stays on the Hub's host when the user's notebook server runs.
+  jupyter: { path: '/hub/home', source: { api: '/hub/api/user' }, username: (user) => user.name },
+  grafana: { path: '/', source: { api: '/api/user' }, username: (user) => user.login },
+  // /auth/sso signs the Keycloak user in, so this read shows that Temporal opens for that user,
+  // not that an earlier login was cleared.
+  temporal: {
+    path: '/auth/sso',
+    source: { storage: TEMPORAL_LOGIN },
+    username: ({ accessToken }) => accessToken && claims(accessToken).preferred_username,
   },
   // Answers the XNAT login, in which the openid plugin replaces some characters of the username.
   // A visitor without a login gets the login page, with status 200.
@@ -71,8 +75,12 @@ const APPS: Record<string, App> = {
     username: (me) => me.username,
   },
 };
+export const appNames = Object.keys(APPS);
 
-const appUrl = (app: string, path = '/') => `https://${app}.${process.env.SCOUT_HOSTNAME}${path}`;
+export const hostname = () => process.env.SCOUT_HOSTNAME!;
+export const home = () => `https://${hostname()}/`;
+export const appHost = (app: string) => `${app}.${hostname()}`;
+const appUrl = (app: string, path = '/') => `https://${appHost(app)}${path}`;
 
 function claims(jwt: string): { sub: string; preferred_username?: string } {
   return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
@@ -119,9 +127,7 @@ export async function readUser(
   const { source, username, signInButton } = appNamed(app);
   const frame = appFrame(page, app);
   if (!frame) return { nobody: 'no frame' };
-  // Never ask Grafana or Superset before their sign-in: the edge turns their 401 into the
-  // OAuth2 Proxy sign-in page, which ends the Scout session.
-  if (new URL(frame.url()).pathname.startsWith('/login')) {
+  if ('api' in source && new URL(frame.url()).pathname.startsWith('/login')) {
     if (signInButton) {
       await frame
         .getByRole('button', { name: signInButton })
@@ -160,7 +166,5 @@ export async function readUser(
 /** Open the app as a person does: in the launchpad's own frame, after the launchpad has cleared it. */
 export async function openInLaunchpad(page: Page, app: string): Promise<void> {
   const { path } = appNamed(app);
-  await page.goto(
-    `https://${process.env.SCOUT_HOSTNAME}/open/${app}.${process.env.SCOUT_HOSTNAME}${path}`,
-  );
+  await page.goto(`${home()}open/${appHost(app)}${path}`);
 }

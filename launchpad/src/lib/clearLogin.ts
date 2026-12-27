@@ -9,13 +9,15 @@ export interface JupyterHub {
 }
 
 // A login cookie on a path of its own, which the browser does not send to the clear route.
-export interface AppCookie {
+interface AppCookie {
   host: string;
   name: string;
   path: string;
 }
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// A name the browser sent: visible ASCII without the separators of a Set-Cookie header.
+const RECEIVED_NAME = /^[!-+\--:<>-~]+$/;
 const HOSTNAME = /^[a-z0-9.-]+$/;
 const ALB_COOKIES = [0, 1, 2, 3].map((shard) => `AWSELBAuthSessionCookie-${shard}`);
 
@@ -25,11 +27,12 @@ export function expiredAlbCookies(): string[] {
 
 export function cookieNames(header: string | null): string[] {
   const names = (header ?? '').split(';').map((pair) => pair.split('=')[0].trim());
-  return [...new Set(names.filter((name) => COOKIE_NAME.test(name)))];
+  return [...new Set(names.filter((name) => RECEIVED_NAME.test(name)))];
 }
 
 export function isClearableHost(host: string, launchpadHost: string, unframed: string[]): boolean {
-  return HOSTNAME.test(host) && host.endsWith(`.${launchpadHost}`) && !unframed.includes(host);
+  const labels = host.endsWith(`.${launchpadHost}`) ? host.slice(0, -launchpadHost.length - 1) : '';
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(labels) && !unframed.includes(host);
 }
 
 // Python's urllib.parse.quote, which also escapes the characters encodeURIComponent keeps.
@@ -52,7 +55,7 @@ function jupyterUserPath(username: string): string {
 export function jupyterUserLabel(username: string): string {
   const name = username.toLowerCase();
   if (/^(?!\d+$)(?!-)(?!.*--)[a-z0-9-]{1,63}(?<!-)$/.test(name)) return name;
-  if (!name.includes('.') && /[^ -~]/.test(name)) {
+  if (!/\.|^-|-$|--/.test(name) && /[^ -~]/.test(name)) {
     const ascii = domainToASCII(name);
     if (/^xn--[a-z0-9-]{1,59}$/.test(ascii)) return ascii;
   }
@@ -68,7 +71,7 @@ function expired(name: string, path: string, domain?: string): string {
   return `${name}=; Path=${path}; ${domain ? `Domain=${domain}; ` : ''}Max-Age=0; Secure; HttpOnly`;
 }
 
-// The Set-Cookie headers that remove an app host's login. A cookie the browser does not send
+// The Set-Cookie headers that clear an app host's login. A cookie the browser does not send
 // here, because it belongs to a path, is named: JupyterHub's and `named`.
 export function expiredCookies(
   host: string,
@@ -87,6 +90,7 @@ export function expiredCookies(
     if (host === hub.host) {
       cookies.push(
         expired('jupyterhub-hub-login', `${base}/hub/`),
+        expired('jupyterhub-hub-login', `${base}/hub/`, hub.host),
         expired('_xsrf', `${base}/hub/`),
         expired('jupyterhub-session-id', `${base}/`, hub.userHosts ? hub.host : undefined),
       );

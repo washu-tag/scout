@@ -212,7 +212,9 @@ describe('clearStorage', () => {
         addEventListener: (_: string, listener: () => void) => (onLoad = listener),
         remove: () => events.push('removed'),
       }),
-      body: { append: (frame: { src: string }) => events.push(frame.src) },
+      body: {
+        append: (frame: { src: string; hidden: boolean }) => frame.hidden && events.push(frame.src),
+      },
     },
     addEventListener: (_: string, listener: (event: object) => void) => (onMessage = listener),
     removeEventListener: () => (onMessage = undefined),

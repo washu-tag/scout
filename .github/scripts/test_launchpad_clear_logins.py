@@ -23,26 +23,26 @@ NAMES = [
 ]
 
 
-def template(tmp_path, auth):
+def render(tmp_path, values):
     path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump({**BASE, "auth": auth}))
+    path.write_text(yaml.safe_dump({**BASE, **values}))
     return subprocess.run(
-        ["helm", "template", "t", "helm/launchpad", "-f", str(path)],
+        ["helm", "template", "t", "helm/launchpad", "-n", "core", "-f", str(path)],
         capture_output=True,
         text=True,
     )
 
 
-def env(tmp_path, auth):
-    result = template(tmp_path, auth)
+def objects(tmp_path, values, kind):
+    result = render(tmp_path, values)
     assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-    (pod,) = [d["spec"]["template"]["spec"] for d in docs if d["kind"] == "Deployment"]
-    return {
-        e["name"]: e.get("value")
-        for e in pod["containers"][0]["env"]
-        if e["name"] in NAMES
-    }
+    return [d for d in yaml.safe_load_all(result.stdout) if d and d["kind"] == kind]
+
+
+def env(tmp_path, auth):
+    (pod,) = objects(tmp_path, {"auth": auth}, "Deployment")
+    variables = pod["spec"]["template"]["spec"]["containers"][0]["env"]
+    return {e["name"]: e.get("value") for e in variables if e["name"] in NAMES}
 
 
 def test_defaults_add_nothing(tmp_path):
@@ -91,7 +91,7 @@ def test_switch_as_boolean_or_text(tmp_path, switch, on):
     ],
 )
 def test_incomplete_settings_do_not_render(tmp_path, auth, message):
-    result = template(tmp_path, auth)
+    result = render(tmp_path, {"auth": auth})
     assert result.returncode != 0
     assert message in result.stderr
 
@@ -104,24 +104,8 @@ ROUTE = {
 PATH = "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))"
 
 
-def render(tmp_path, values):
-    path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump({**BASE, **values}))
-    return subprocess.run(
-        ["helm", "template", "t", "helm/launchpad", "-n", "core", "-f", str(path)],
-        capture_output=True,
-        text=True,
-    )
-
-
 def clear_routes(tmp_path, values):
-    result = render(tmp_path, values)
-    assert result.returncode == 0, result.stderr
-    return [
-        d
-        for d in yaml.safe_load_all(result.stdout)
-        if d and d["kind"] == "IngressRoute"
-    ]
+    return objects(tmp_path, values, "IngressRoute")
 
 
 @pytest.mark.parametrize("enabled", [False, "false"])
@@ -148,6 +132,12 @@ def test_clear_route_of_the_app_hosts(tmp_path, enabled):
         "priority": 20000,
         "services": [{"name": "t-launchpad", "port": 3000}],
     }
+
+
+def test_clear_route_priority_is_an_integer(tmp_path):
+    route = {**ROUTE, "priority": 2000000}
+    (got,) = clear_routes(tmp_path, {"clearLoginRoute": route})
+    assert got["spec"]["routes"][0]["priority"] == 2000000
 
 
 def test_clear_route_of_the_hosts_per_user(tmp_path):

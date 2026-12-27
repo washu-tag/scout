@@ -18,18 +18,23 @@ spec:
         paths:
           - path: /api/
             pathType: Prefix
-            backend:
+            backend: &superset
               service:
                 name: superset
                 port:
                   number: 8088
           - path: /superset/explore_json/
             pathType: Prefix
-            backend:
-              service:
-                name: superset
-                port:
-                  number: 8088
+            backend: *superset
+          - path: /datasource/
+            pathType: Prefix
+            backend: *superset
+          - path: /tabstateview/
+            pathType: Prefix
+            backend: *superset
+          - path: /tableschemaview/
+            pathType: Prefix
+            backend: *superset
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -48,15 +53,11 @@ spec:
         paths:
           - path: /api/
             pathType: Prefix
-            backend:
+            backend: &temporal
               service:
                 name: temporal-web
                 port:
                   number: 8080
           - path: /auth/refresh
             pathType: Prefix
-            backend:
-              service:
-                name: temporal-web
-                port:
-                  number: 8080
+            backend: *temporal

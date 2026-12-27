@@ -12,7 +12,7 @@
       environment:
         FAKE_K8S: '{{ _fake_k8s.path }}'
   vars:
-    temporal_oidc_enabled: '{{ (case.vars | default({})).temporal_oidc_enabled | default(true) }}'
+    temporal_oidc_enabled: '{{ case.oidc | default(true) }}'
   loop: [1, 2]
 
 - name: Require the Ingress that the app needs ({{ case.role }})

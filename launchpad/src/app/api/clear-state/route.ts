@@ -5,11 +5,10 @@ import {
   clearContext,
   clearsAppLogins,
   edgeIdentity,
-  edgeUserDiffers,
+  fromLaunchpad,
   launchpadOrigin,
   markerCookie,
   readRequest,
-  sameOrigin,
   warnEdgeUserMissing,
 } from '@/lib/clearMarker';
 import {
@@ -21,12 +20,10 @@ import {
   type ClearTarget,
 } from '@/lib/clearState';
 import { REAUTH_REQUIRED } from '@/lib/keycloakToken';
-import { USER_MISMATCH } from '@/lib/sessionRecovery';
+import { MARKER_TOO_LARGE, NO_EDGE_USER, USER_MISMATCH } from '@/lib/sessionRecovery';
 
 export const dynamic = 'force-dynamic';
 
-const NO_EDGE_USER = 503;
-const MARKER_TOO_LARGE = 507;
 const LOGGED_HOSTS = 20;
 
 const empty = (status: number) => new NextResponse(null, { status });
@@ -36,9 +33,16 @@ async function withMarker(response: NextResponse, marker: ClearMarker) {
   return response;
 }
 
-function noEdgeUser(): NextResponse {
-  warnEdgeUserMissing();
-  return empty(NO_EDGE_USER);
+// The user a clear is for, or the answer that refuses the request.
+function clearUser(req: NextRequest, signin: boolean, session?: string): string | NextResponse {
+  const edge = edgeIdentity(req);
+  if (!edge) {
+    warnEdgeUserMissing();
+    return empty(NO_EDGE_USER);
+  }
+  if (signin) return edge;
+  if (!session) return empty(REAUTH_REQUIRED);
+  return edge === session ? session : empty(USER_MISMATCH);
 }
 
 function logFailed(targets: ClearTarget[]): void {
@@ -57,13 +61,10 @@ export async function GET(req: NextRequest) {
   const launchpad = launchpadOrigin();
   if (!launchpad) return empty(404);
   const signin = req.nextUrl.searchParams.get('signin') === '1';
-  const { jwt, session, username, marker } = await readRequest(req);
-  const edge = edgeIdentity(req);
-  if (!edge) return noEdgeUser();
-  if (!signin && !session) return empty(REAUTH_REQUIRED);
-  if (!signin && edgeUserDiffers(req, jwt)) return empty(USER_MISMATCH);
+  const { session, username, marker } = await readRequest(req);
+  const user = clearUser(req, signin, session);
+  if (typeof user !== 'string') return user;
 
-  const user = signin ? edge : session;
   const context = await clearContext(launchpad);
   const result = clearState(marker, user, signin, context, signin ? undefined : username);
   const response = NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
@@ -76,26 +77,19 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const launchpad = launchpadOrigin();
   if (!clearsAppLogins() || !launchpad) return empty(404);
-  if (!sameOrigin(req)) return empty(403);
-  const { jwt, session, username, marker } = await readRequest(req);
+  if (!fromLaunchpad(req)) return empty(403);
+  const { session, username, marker } = await readRequest(req);
   const context = await clearContext(launchpad);
   const unframed = unframedHosts();
   const clearable = (host: string) => isClearableHost(host, launchpad.hostname, unframed);
   const report = parseReport(await req.json().catch(() => null), clearable, marker, context);
   if (!report) return empty(400);
-  const edge = edgeIdentity(req);
-  if (!edge) return noEdgeUser();
-  if (!report.signin && !session) return empty(REAUTH_REQUIRED);
-  if (!report.signin && edgeUserDiffers(req, jwt)) return empty(USER_MISMATCH);
+  const user = clearUser(req, report.signin, session);
+  if (typeof user !== 'string') return user;
 
   logFailed(report.failed);
-  const next = markerAfterClear(
-    marker,
-    report.signin ? edge : session!,
-    report.signin ? undefined : username,
-    report,
-    context,
-  );
+  const own = report.signin ? undefined : username;
+  const next = markerAfterClear(marker, user, own, report, context);
   if (next === 'other-user') return empty(USER_MISMATCH);
   if (next === 'too-large') {
     console.error('clear marker too large: no app opens');

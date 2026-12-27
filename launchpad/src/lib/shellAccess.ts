@@ -1,4 +1,5 @@
 import { hostAccess, type AppAccess, type HostAccess, type OpenResult } from './clearFlow';
+import type { SessionGate } from './sessionRecovery';
 
 type Flow = () => Promise<OpenResult>;
 
@@ -30,6 +31,13 @@ export function flowQueue(settled: (result: OpenResult) => void) {
       else run(flow);
     },
   };
+}
+
+// Whether a tab reads the state again after a clear of its own. Only a sign-in from a page in
+// the shell needs that, when it does not leave the page. Before the shell shows, that would
+// start a second sign-in; without the lock it would run before the clear.
+export function followsOwnClear(gate: SessionGate, locks: unknown): boolean {
+  return Boolean(locks) && (gate === 'shell' || gate === 'verify');
 }
 
 // The access after a flow. Apps that are open stay open when it only failed; a session that is gone

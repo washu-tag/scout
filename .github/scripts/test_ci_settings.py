@@ -1,4 +1,4 @@
-"""The debug step of smoke-test shows why k3s exited, also when the API server is down."""
+"""Settings of the smoke-test job: its debug step, and what clearing of app logins needs."""
 
 import os
 from pathlib import Path
@@ -34,9 +34,9 @@ def run_debug_step(tmp_path, journal, failing="no command"):
         "esac\n"
     )
     sudo.chmod(0o755)
-    step = next(s for s in SMOKE_TEST["steps"] if s.get("name") == "Debug - pod status")
+    run = step("Debug - pod status")["run"]
     return subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run],
         env={**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}"},
         capture_output=True,
         text=True,
@@ -78,7 +78,7 @@ def side(name):
 
 
 def step(name):
-    return next(s["run"] for s in SMOKE_TEST["steps"] if s.get("name") == name)
+    return next(s for s in SMOKE_TEST["steps"] if s.get("name") == name)
 
 
 def test_the_two_user_spec_runs_with_clearing_on():
@@ -86,7 +86,7 @@ def test_the_two_user_spec_runs_with_clearing_on():
         (ROOT / ".github/ci_resources/inventory.yaml").read_text()
     )
     assert inventory["k3s_cluster"]["vars"]["launchpad_clear_app_logins"] is True
-    assert "app-login-follows-sign-in.spec.ts" in step("Auth playwright tests")
+    assert "app-login-follows-sign-in.spec.ts" in step("Auth playwright tests")["run"]
 
 
 def test_only_the_side_with_jupyterhub_clears_it():
@@ -95,17 +95,15 @@ def test_only_the_side_with_jupyterhub_clears_it():
     assert (
         'if [ "$SIDE" = analytics ]; then\n'
         "  yq -i '.k3s_cluster.vars.launchpad_jupyter_hubs = []'"
-    ) in step("Prepare inventory.yaml")
+    ) in step("Prepare inventory.yaml")["run"]
 
 
 def test_the_browser_tests_can_reach_their_users_notebook_hosts():
     users = side("notebooks")["notebook_users"].split(",")
     helper = (ROOT / "tests/auth/helpers/two-users.ts").read_text()
-    assert set(re.findall(r"'(app-login-[a-z]+)'", helper)) < set(users)
-    playwright = next(
-        s for s in SMOKE_TEST["steps"] if s.get("name") == "Auth playwright tests"
-    )
-    assert playwright["env"]["AUTHORIZED_USER_USERNAME"] in users
+    names = set(re.findall(r"'(app-login-[a-z]+)'", helper))
+    assert names and names < set(users)
+    assert step("Auth playwright tests")["env"]["AUTHORIZED_USER_USERNAME"] in users
 
 
 def tiles(name):
@@ -136,7 +134,7 @@ def hosts_file(tmp_path, name):
     for tool in fake_bin.iterdir():
         tool.chmod(0o755)
     matrix = side(name)
-    hosts = next(s for s in SMOKE_TEST["steps"] if "/etc/hosts" in s.get("name", ""))
+    hosts = step("Generate TLS certificates and configure /etc/hosts")
     env = {
         key: re.sub(r"\$\{\{ matrix\.(\w+) \}\}", lambda m: matrix[m[1]], value)
         for key, value in hosts["env"].items()
@@ -153,13 +151,9 @@ def hosts_file(tmp_path, name):
 @pytest.mark.parametrize("name", ["analytics", "notebooks"])
 def test_the_launchpad_can_reach_the_host_of_every_tile(tmp_path, name):
     """A host that does not resolve cannot be cleared, so every sign-in would retry it."""
-    assert tiles(name) >= {"superset", "jupyter", "minio"}
-    resolved = hosts_file(tmp_path, name)
-    assert [
-        f"{t}.scout.test"
-        for t in sorted(tiles(name))
-        if f"{t}.scout.test" not in resolved
-    ] == []
+    found = tiles(name)
+    assert found >= {"superset", "jupyter", "minio"}
+    assert {f"{t}.scout.test" for t in found} - set(hosts_file(tmp_path, name)) == set()
 
 
 @pytest.mark.parametrize("name", ["analytics", "notebooks"])

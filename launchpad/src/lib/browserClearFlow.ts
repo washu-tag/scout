@@ -22,7 +22,7 @@ export function startSignIn(clearsAppLogins: boolean): Promise<SignInResult> {
     clearsAppLogins,
     () => signIn('keycloak', { callbackUrl: window.location.href }),
     clearFlow.signInAfterClear,
-  );
+  ).catch(() => false);
 }
 
 export function startSignOut(clearsAppLogins: boolean): Promise<unknown> {

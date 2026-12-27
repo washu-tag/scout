@@ -3,12 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { AppAccess, OpenResult } from './clearFlow';
+import type { SessionGate } from './sessionRecovery';
 import {
   accessAfter,
   accessOnRetry,
   chipAccess,
   claimOnce,
   flowQueue,
+  followsOwnClear,
   throughClear,
   userChanged,
 } from './shellAccess';
@@ -64,6 +66,21 @@ describe('flowQueue', () => {
     queue.restart(async () => 'session');
     await settle();
     assert.deepStrictEqual(results, ['failed', 'session']);
+  });
+});
+
+describe('followsOwnClear', () => {
+  it('is true only in the shell, in a browser that has the lock', () => {
+    const cases: Record<SessionGate, boolean> = {
+      wait: false,
+      'sign-in': false,
+      shell: true,
+      verify: true,
+    };
+    for (const gate of Object.keys(cases) as SessionGate[]) {
+      assert.strictEqual(followsOwnClear(gate, {}), cases[gate], gate);
+      assert.strictEqual(followsOwnClear(gate, undefined), false, gate);
+    }
   });
 });
 
@@ -126,7 +143,7 @@ describe('claimOnce', () => {
 });
 
 describe('throughClear', () => {
-  it('takes the step directly while the setting is off', async () => {
+  it('takes the step directly with the setting off, and through the clear with it on', async () => {
     const steps: string[] = [];
     const step = async () => steps.push('step');
     assert.strictEqual(await throughClear(false, step, () => assert.fail('no clear')), true);

@@ -1,5 +1,5 @@
 {{- /*
-Sends /.scout/clear-login of every app host to the launchpad, which removes that host's app
+Sends /.scout/clear-login of every app host to the launchpad, which clears that host's app
 logins there (ADR 0051). No middleware: the path must answer when nobody is signed in.
 */ -}}
 {{- if eq (toString .Values.clearLoginRoute.enabled) "true" -}}
@@ -32,7 +32,7 @@ spec:
     {{- range $rules }}
     - kind: Rule
       match: {{ . | quote }}
-      priority: {{ $route.priority }}
+      priority: {{ $route.priority | int }}
       services:
         - name: {{ include "launchpad.fullname" $ }}
           port: {{ $.Values.service.port }}

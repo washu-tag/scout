@@ -2,30 +2,25 @@
 render of the launchpad with its per-mode edge values, then the launchpad chart."""
 
 import json
-import shutil
 
 import pytest
 import yaml
 
-from gen_cluster_vars import build, check, load_required
-from test_site_name_renders import DEPLOY, HERE, flux_render, helm_render
+from gen_cluster_vars import build, check, main
+from test_site_name_renders import helm_render, needs_flux_and_helm
+from test_valkey_endpoints import flux_render
 
-needs_flux_and_helm = pytest.mark.skipif(
-    shutil.which("flux") is None or shutil.which("helm") is None,
-    reason="flux and helm required; validate-deploy installs them",
-)
 KEY = "launchpad_clear_app_logins"
 MODES = [("on-prem", "true"), ("aws", "false")]
-
-
-@pytest.fixture
-def values():
-    return json.loads((HERE / "fixtures" / "cluster-vars.values.json").read_text())
-
-
-@pytest.fixture
-def required():
-    return load_required(DEPLOY / "required-vars.txt")
+EDGE_USER = {
+    "on-prem": "X-Auth-Request-Preferred-Username",
+    "aws": "x-amzn-oidc-identity",
+}
+SETTINGS = (
+    "LAUNCHPAD_CLEAR_APP_LOGINS",
+    "LAUNCHPAD_EDGE_USER_HEADER",
+    "LAUNCHPAD_JUPYTER_HUBS",
+)
 
 
 @pytest.mark.parametrize("mode,default", MODES)
@@ -36,19 +31,38 @@ def test_the_default_follows_the_mode(values, required, mode, default):
     assert check(data, required) == ([], [])
 
 
-@pytest.mark.parametrize("mode,site", [("on-prem", "false"), ("aws", "true")])
-def test_the_site_can_choose(values, required, mode, site):
-    assert build({**values, "service_mode": mode, KEY: site}, required)[KEY] == site
+@pytest.mark.parametrize(
+    "mode,site,written",
+    [
+        pytest.param("on-prem", "false", "false", id="on-prem off"),
+        pytest.param("aws", "true", "true", id="aws on"),
+        pytest.param("on-prem", False, "false", id="on-prem off as a boolean"),
+        pytest.param("aws", True, "true", id="aws on as a boolean"),
+    ],
+)
+def test_the_site_can_choose(values, required, mode, site, written):
+    assert build({**values, "service_mode": mode, KEY: site}, required)[KEY] == written
 
 
-def launchpad(monkeypatch, tmp_path, values, **site):
-    """The launchpad's objects, from site values that do not name the switch unless site does."""
-    values.pop(KEY, None)
-    fixtures = tmp_path / "fixtures"
-    fixtures.mkdir()
-    (fixtures / "cluster-vars.values.json").write_text(json.dumps(values))
-    monkeypatch.setattr("test_site_name_renders.HERE", tmp_path)
-    docs = flux_render("flux/launchpad.yaml", "launchpad", **site)
+@pytest.mark.parametrize("mode", ["onprem", None], ids=["unknown", "missing"])
+def test_a_mode_that_is_not_one_of_the_two_fails_and_writes_nothing(
+    values, tmp_path, capsys, mode
+):
+    values.pop(KEY)
+    values.pop("service_mode")
+    source, out = tmp_path / "values.json", tmp_path / "out.yaml"
+    source.write_text(
+        json.dumps(values if mode is None else dict(values, service_mode=mode))
+    )
+    with pytest.raises(SystemExit) as stop:
+        main(["--values", str(source), "-o", str(out)])
+    assert repr(mode) in f"{stop.value} {capsys.readouterr().err}"
+    assert not out.exists()
+
+
+def launchpad(drop=(), **site):
+    """The launchpad's settings and clear routes, from cluster-vars without the keys in drop."""
+    docs = flux_render("flux/launchpad.yaml", "launchpad", drop=drop, **site)
     release = next(d for d in docs if d["kind"] == "HelmRelease")
     (source,) = release["spec"]["valuesFrom"]
     edge = next(
@@ -63,46 +77,30 @@ def launchpad(monkeypatch, tmp_path, values, **site):
     pod = next(d for d in objects if d["kind"] == "Deployment")
     env = pod["spec"]["template"]["spec"]["containers"][0]["env"]
     routes = [d for d in objects if d["kind"] == "IngressRoute"]
-    return {e["name"]: e.get("value") for e in env}, routes
+    return {e["name"]: e.get("value") for e in env if e["name"] in SETTINGS}, routes
 
 
 @needs_flux_and_helm
-def test_on_prem_clears_app_logins(monkeypatch, tmp_path, values):
-    env, (route,) = launchpad(monkeypatch, tmp_path, values, service_mode="on-prem")
-    assert env["LAUNCHPAD_CLEAR_APP_LOGINS"] == "true"
-    assert env["LAUNCHPAD_EDGE_USER_HEADER"] == "X-Auth-Request-Preferred-Username"
-    assert "LAUNCHPAD_JUPYTER_HUBS" not in env
-    (rule,) = route["spec"]["routes"]
+@pytest.mark.parametrize(
+    "mode,site,clears",
+    [
+        pytest.param("on-prem", "true", True, id="on-prem on"),
+        pytest.param("on-prem", "false", False, id="on-prem off keeps the route"),
+        pytest.param("on-prem", None, True, id="on-prem cluster-vars without the key"),
+        pytest.param("aws", "false", False, id="aws off"),
+        pytest.param("aws", "true", True, id="aws on"),
+        pytest.param("aws", None, False, id="aws cluster-vars without the key"),
+    ],
+)
+def test_the_launchpad_clears_as_cluster_vars_say(values, mode, site, clears):
+    named = {"drop": (KEY,)} if site is None else {KEY: site}
+    env, routes = launchpad(service_mode=mode, **named)
+    switch = {"LAUNCHPAD_CLEAR_APP_LOGINS": "true"} if clears else {}
+    assert env == {**switch, "LAUNCHPAD_EDGE_USER_HEADER": EDGE_USER[mode]}
+
+    assert len(routes) == (mode == "on-prem")
     host, sso = values["server_hostname"], values["oauth2_proxy_subdomain"]
-    assert host.replace(".", "\\.") + "$" in rule["match"]
-    assert f"!Host(`keycloak.{host}`) && !Host(`{sso}.{host}`)" in rule["match"]
-
-
-@needs_flux_and_helm
-def test_a_site_turns_clearing_off_and_keeps_the_route(monkeypatch, tmp_path, values):
-    site = {"service_mode": "on-prem", KEY: "false"}
-    env, routes = launchpad(monkeypatch, tmp_path, values, **site)
-    assert "LAUNCHPAD_CLEAR_APP_LOGINS" not in env
-    assert len(routes) == 1
-
-
-@needs_flux_and_helm
-def test_aws_gets_no_traefik_route(monkeypatch, tmp_path, values):
-    env, routes = launchpad(monkeypatch, tmp_path, values, service_mode="aws")
-    assert "LAUNCHPAD_CLEAR_APP_LOGINS" not in env
-    assert routes == []
-
-
-@needs_flux_and_helm
-@pytest.mark.parametrize("mode,default", MODES)
-def test_cluster_vars_without_the_key_take_the_mode_default(
-    monkeypatch, tmp_path, values, mode, default
-):
-    def older(site, required):
-        data = build(site, required)
-        del data[KEY]
-        return data
-
-    monkeypatch.setattr("test_site_name_renders.build", older)
-    env, _ = launchpad(monkeypatch, tmp_path, values, service_mode=mode)
-    assert env.get("LAUNCHPAD_CLEAR_APP_LOGINS", "false") == default
+    for route in routes:
+        (rule,) = route["spec"]["routes"]
+        assert host.replace(".", "\\.") + "$" in rule["match"]
+        assert f"!Host(`keycloak.{host}`) && !Host(`{sso}.{host}`)" in rule["match"]
