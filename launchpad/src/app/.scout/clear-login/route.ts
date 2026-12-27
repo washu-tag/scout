@@ -6,6 +6,7 @@ import {
   expiredCookies,
   isClearableHost,
   jupyterHubs,
+  receivedLogin,
 } from '@/lib/clearLogin';
 import { fromLaunchpad, launchpadOrigin, requestHost } from '@/lib/clearMarker';
 import { storagePage, storageScript } from '@/lib/clearStorage';
@@ -41,7 +42,9 @@ export async function POST(req: NextRequest) {
   const host = appHost(req, launchpad);
   if (!host) return empty(404);
   const query = req.nextUrl.searchParams;
-  const response = NextResponse.json({ cleared: true });
+  const received = cookieNames(req.headers.get('cookie'));
+  const named = appCookies(process.env.LAUNCHPAD_APP_COOKIES);
+  const response = NextResponse.json({ cleared: !receivedLogin(host, received, named) });
   response.headers.set('Access-Control-Allow-Origin', launchpad.origin);
   response.headers.set('Access-Control-Allow-Credentials', 'true');
   response.headers.set('Vary', 'Origin');
@@ -51,10 +54,10 @@ export async function POST(req: NextRequest) {
   }
   const cookies = expiredCookies(
     host,
-    cookieNames(req.headers.get('cookie')),
+    received,
     jupyterHubs(process.env.LAUNCHPAD_JUPYTER_HUBS),
     query.get('user') ?? undefined,
-    appCookies(process.env.LAUNCHPAD_APP_COOKIES),
+    named,
   );
   for (const cookie of cookies) response.headers.append('Set-Cookie', cookie);
   return response;

@@ -165,15 +165,19 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
     const query = new URLSearchParams();
     if (target.storage) query.set('storage', '1');
     if (target.user) query.set('user', target.user);
-    const url = `https://${target.host}/.scout/clear-login?${query}`;
-    const cleared = await attempt(tries, async () => {
-      const response = await fetch(url, {
+    const post = async (search: string) => {
+      const response = await fetch(`https://${target.host}/.scout/clear-login${search}`, {
         method: 'POST',
         credentials: 'include',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      const body = response.ok ? ((await response.json()) as { cleared?: unknown }) : null;
-      if (body?.cleared !== true) return null;
+      return response.ok ? ((await response.json()) as { cleared?: unknown }).cleared : null;
+    };
+    const cleared = await attempt(tries, async () => {
+      let answer = await post(`?${query}`);
+      // The request carried a login cookie: only a second one shows whether it is gone.
+      if (answer === false) answer = await post('');
+      if (answer !== true) return null;
       if (target.storage && !(await clearStorage(target.host, REQUEST_TIMEOUT_MS))) return null;
       return true;
     });

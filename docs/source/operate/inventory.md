@@ -1067,13 +1067,14 @@ launchpad_jupyter_hubs:
     # Each user's notebook server has its own host, <username>.jupyter.<server_hostname>.
     userHosts: true
 
-# Login cookies that an app sets for one path only, which the launchpad must know by name.
-# The default names Chat's cookie when enable_chat is true. A list here replaces the
-# default, so keep Chat's entry in it.
+# The login cookies of the apps, by name. The launchpad keeps an app closed while its cookie
+# still arrives after a clear, and a cookie that an app sets for one path only is cleared
+# only when it is listed. The default names the cookies of Scout's own apps. A list here
+# replaces the default (ansible/roles/launchpad/defaults/main.yaml), so copy its entries.
 # launchpad_app_cookies:
-#   - host: 'chat.{{ server_hostname }}'
-#     name: refresh_token
-#     path: /api/v1/auths
+#   - host: 'my-app.{{ server_hostname }}'
+#     name: my_app_session
+#     path: /
 ```
 
 Run `make install-launchpad` to apply a change of any setting in this section. A listed
@@ -1106,6 +1107,9 @@ JupyterHub must take `preferred_username` as its username, keep JupyterHub's def
   the launchpad: check that the IngressRoute `launchpad-clear-login` exists in the
   launchpad's namespace. With the right answer, the browser could not empty what the app
   stored, for example while another tab of the app is open: close that tab and click Retry.
+  When that does not help, a cookie with the name of the app's login cookie is set for all of
+  `server_hostname` or a domain above it, and the app could open as another user. Retry cannot
+  remove such a cookie: delete the browser's cookies of that domain.
 - **Every tile's host must reach the clear route**, also `superset.<server_hostname>` and
   `jupyter.<server_hostname>` of the built-in tiles Analytics and Notebooks on a site that
   does not run the app. A host that does not answer the `curl` check delays a sign-in by
@@ -1160,16 +1164,20 @@ patches:
         path: /spec/values/auth/jupyterHubs
         value: [{ host: 'jupyter.${server_hostname}', basePath: /, userHosts: true }]
       - op: add
-        path: /spec/values/auth/appCookies
-        value: [{ host: 'chat.${server_hostname}', name: refresh_token, path: /api/v1/auths }]
+        path: /spec/values/auth/appCookies/-
+        value: { host: 'chat.${server_hostname}', name: token, path: / }
+      - op: add
+        path: /spec/values/auth/appCookies/-
+        value: { host: 'chat.${server_hostname}', name: refresh_token, path: /api/v1/auths }
       - op: add
         path: /spec/values/auth/clearHosts
         value: ['my-app.${server_hostname}']
 ```
 
-Without a hub's entry the launchpad does not clear JupyterHub's login, and without a cookie's
-entry that cookie stays in the browser, both without an error. List a JupyterHub only when
-it runs: for a hub whose hosts do not reach the clear route, clearing fails at every change
+The base lists the login cookies of Superset, MinIO and Temporal, and `/-` appends to that
+list. Without a hub's entry the launchpad does not clear JupyterHub's login, and without an
+entry a cookie on a path of its own stays in the browser, both without an error. List a
+JupyterHub only when it runs: for a hub whose hosts do not reach the clear route, clearing fails at every change
 of user. On a GitOps site the messages and log lines are the same. The artifact creates the
 clear route and the `oauth2-proxy-auth` middleware on-prem; on aws the clear route is an
 Ingress of each app host (`deploy/README.md`, "App hosts on aws"), and the load balancer

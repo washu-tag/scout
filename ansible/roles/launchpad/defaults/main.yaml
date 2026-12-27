@@ -40,10 +40,15 @@ launchpad_jupyter_hubs:
   - host: 'jupyter.{{ server_hostname }}'
     basePath: /
     userHosts: true
-# Login cookies on a path of their own, by host.
-launchpad_app_cookies: >-
-  {{ [{'host': 'chat.' ~ server_hostname, 'name': 'refresh_token', 'path': '/api/v1/auths'}]
-  if enable_chat | bool else [] }}
+# Each app's login cookie. An app stays closed while its cookie still arrives after a clear.
+launchpad_app_cookies:
+  - { host: 'superset.{{ server_hostname }}', name: session, path: / }
+  - { host: 'grafana.{{ server_hostname }}', name: grafana_session, path: / }
+  - { host: 'minio.{{ server_hostname }}', name: token, path: / }
+  - { host: 'temporal.{{ server_hostname }}', name: refresh, path: / }
+  - { host: 'xnat.{{ server_hostname }}', name: JSESSIONID, path: / }
+  - { host: 'chat.{{ server_hostname }}', name: token, path: / }
+  - { host: 'chat.{{ server_hostname }}', name: refresh_token, path: /api/v1/auths }
 # When clearing is turned on again after a time without it, set the current time
 # in quotes (date -u +%Y-%m-%dT%H:%M:%SZ): browsers last cleared before then are cleared in full.
 launchpad_clear_markers_since: ''

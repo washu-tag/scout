@@ -160,6 +160,38 @@ describe('signInAfterClear', () => {
     }
   });
 
+  it('asks again at once after a clear that received a login cookie', async () => {
+    const answers = [false, true];
+    const { flow, events, reports, sleeps } = browser(
+      [state({ state: 'needed', targets: [GRAFANA] })],
+      { answer: () => json({ cleared: answers.shift() }) },
+    );
+    await flow.signInAfterClear(signIn(events));
+    assert.deepStrictEqual(events.slice(3), [
+      'clear grafana.scout.test?storage=1',
+      'clear grafana.scout.test',
+      'empty grafana.scout.test',
+      'report',
+      'sign-in',
+    ]);
+    assert.deepStrictEqual(reports[0].cleared, [GRAFANA]);
+    assert.ok(!sleeps.includes(1000), 'no wait');
+  });
+
+  it('reports a host as failed whose login cookie arrives after every clear', async () => {
+    const { flow, events, reports } = browser([state({ state: 'needed', targets: [GRAFANA] })], {
+      answer: () => json({ cleared: false }),
+    });
+    await flow.signInAfterClear(signIn(events));
+    assert.deepStrictEqual(reports[0], {
+      signin: true,
+      full: true,
+      cleared: [],
+      failed: [GRAFANA],
+    });
+    assert.ok(!events.includes('empty grafana.scout.test'));
+  });
+
   it('still signs in when a clear or the launchpad fails', async () => {
     const one = browser([state({ state: 'needed', targets: [GRAFANA] })], {
       broken: [GRAFANA.host],

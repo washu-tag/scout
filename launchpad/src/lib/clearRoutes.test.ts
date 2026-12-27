@@ -390,6 +390,24 @@ describe('/.scout/clear-login', () => {
     assert.ok(cookies.includes('refresh_token=; Path=/api/v1/auths; Max-Age=0; Secure; HttpOnly'));
   });
 
+  it('counts a login as cleared only when its cookie no longer arrives', async () => {
+    process.env.LAUNCHPAD_APP_COOKIES =
+      '[{"host":"superset.scout.test","name":"session","path":"/"}]';
+    const cases: [string, string, boolean][] = [
+      ['superset.scout.test', 'a=1; session=x', false],
+      ['superset.scout.test', '_oauth2_proxy=x; session_id=y', true],
+      ['superset.scout.test', '', true],
+      ['grafana.scout.test', 'session=x', true],
+    ];
+    for (const [host, cookie, cleared] of cases) {
+      const response = await call(host, '', { cookie });
+      const name = `${host} with "${cookie}"`;
+      assert.deepStrictEqual(await response.json(), { cleared }, name);
+      const expired = response.headers.getSetCookie().join().includes('session=; Path=/;');
+      assert.ok(expired || !cookie.includes('session='), name);
+    }
+  });
+
   it('answers while the setting is off, so that the edge can be checked first', async () => {
     process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'false';
     const probe = await page('grafana.scout.test', '?probe=1');

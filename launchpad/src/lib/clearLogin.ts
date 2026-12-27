@@ -8,7 +8,7 @@ export interface JupyterHub {
   userHosts: boolean;
 }
 
-// A login cookie on a path of its own, which the browser does not send to the clear route.
+// A login cookie of an app. The browser does not send one on a path of its own to the clear route.
 interface AppCookie {
   host: string;
   name: string;
@@ -103,6 +103,12 @@ export function expiredCookies(
     }
   }
   return cookies;
+}
+
+// A login cookie that still arrives after a clear was set for a domain above the host, which an
+// answer of the host does not name.
+export function receivedLogin(host: string, received: string[], named: AppCookie[]): boolean {
+  return named.some((cookie) => cookie.host === host && received.includes(cookie.name));
 }
 
 function isPath(value: unknown): value is string {

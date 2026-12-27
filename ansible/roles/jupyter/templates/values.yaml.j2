@@ -166,6 +166,8 @@ hub:
       auth_refresh_age: {{ keycloak_access_token_lifespan | int // 5 }}
     JupyterHub:
       subdomain_host: 'jupyter.{{ server_hostname }}'
+      # Names the login cookies __Host-…, which no other host, such as a user's, can set.
+      cookie_host_prefix_enabled: true
       authenticator_class: 'oauthenticator.generic.GenericOAuthenticator'
     GenericOAuthenticator:
       login_service: 'Keycloak'

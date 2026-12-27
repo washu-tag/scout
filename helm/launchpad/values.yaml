@@ -293,7 +293,9 @@ auth:
   # JupyterHubs whose logins to clear. userHosts: every user has a host of their own.
   # - {host: jupyter.launchpad.example.com, basePath: /, userHosts: true}
   jupyterHubs: []
-  # Login cookies on a path of their own, which the browser does not send to the clear route.
+  # Login cookies of the apps. An app stays closed while its cookie still arrives after a clear.
+  # One on a path of its own must be listed: the browser does not send it to the clear route.
+  # - {host: superset.launchpad.example.com, name: session, path: /}
   # - {host: chat.launchpad.example.com, name: refresh_token, path: /api/v1/auths}
   appCookies: []
   # App hosts to clear that have no tile.

@@ -10,7 +10,7 @@
         ansible_connection: local
         external_url: scout.example.com
 
-- name: Verify which certificate JupyterHub trusts when it calls Keycloak
+- name: Verify JupyterHub's login cookies and which certificate it trusts for Keycloak
   hosts: jupyter-ca-server
   gather_facts: false
   vars_files:
@@ -22,6 +22,13 @@
     scout_knowledge_notebook_skill_files: []
     _hub: "{{ (lookup('template', '../../../roles/jupyter/templates/values.yaml.j2') | from_yaml).hub }}"
   tasks:
+    - name: Require login cookies that no other host can set
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _hub.config.JupyterHub.cookie_host_prefix_enabled is true
+          - _hub.config.JupyterHub.subdomain_host == 'jupyter.' ~ server_hostname
+
     - name: Require the public CAs by default
       ansible.builtin.assert:
         quiet: true
