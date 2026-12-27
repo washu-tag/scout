@@ -3,7 +3,7 @@
 #
 # Verifies that all protected Scout endpoints reject unauthenticated requests
 # (no cookies, no tokens) and that unprotected endpoints remain accessible.
-# Tests run over both HTTPS and HTTP for the full test matrix.
+# Tests run over both HTTPS and HTTP, except the clear route, which exists only on HTTPS.
 #
 # Usage:
 #   ./auth-curl-tests.sh scout.example.com
@@ -306,7 +306,7 @@ run_test() {
 echo ""
 printf "${BOLD}AuthZ Tests — Unauthenticated Access${RESET}\n"
 printf "Target: %s\n" "$HOSTNAME"
-printf "Tests:  %d endpoints x 2 protocols (HTTPS + HTTP) = %d tests\n" "$NUM_TESTS" "$((NUM_TESTS * 2))"
+printf "Tests:  %d endpoints over HTTPS and HTTP\n" "$NUM_TESTS"
 echo "============================================================"
 
 for protocol in https http; do
@@ -315,6 +315,9 @@ for protocol in https http; do
   echo "------------------------------------------------------------"
 
   for (( i=0; i<TEST_COUNT; i+=5 )); do
+    if [[ "$protocol" == "http" && "${TESTS[$((i+2))]}" == /.scout/clear-login* ]]; then
+      continue
+    fi
     run_test "$protocol" \
       "${TESTS[$i]}" \
       "${TESTS[$((i+1))]}" \
