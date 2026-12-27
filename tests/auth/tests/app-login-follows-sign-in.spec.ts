@@ -279,22 +279,30 @@ test.describe('App logins follow the Scout sign-in', () => {
           [method, admin.username],
         )
         .catch(cutOff);
+    const openServer = () =>
+      page.goto(`${home()}open/${admin.username}.${appHost('jupyter')}/user/${admin.username}/lab`);
+    const serverLogins = async () =>
+      (await cookiesOf(context, 'jupyter'))
+        .map((cookie) => cookie.name)
+        .filter((name) => name.endsWith(`jupyterhub-user-${admin.username}`));
     await signIn(page, admin);
     await appShows(page, 'jupyter', admin.username);
     expect([201, 202, 400, 'cut off']).toContain(await ownServer('POST'));
     await expect.poll(server, { timeout: 150_000, message: 'the server starts' }).toBe(true);
+    await openServer();
+    const login = { timeout: 60_000, message: "a login on the user's own notebook host" };
+    await expect.poll(serverLogins, login).not.toEqual([]);
 
     await signOut(page);
     await signIn(page, member);
+    await expect.poll(serverLogins, { message: 'the login of the earlier user' }).toEqual([]);
     const answers: number[] = [];
     context.on('response', (response) => {
       const url = new URL(response.url());
       const own = url.pathname.includes(`/user/${admin.username}/`);
       if (own && response.frame() !== page.mainFrame()) answers.push(response.status());
     });
-    await page.goto(
-      `${home()}open/${admin.username}.${appHost('jupyter')}/user/${admin.username}/lab`,
-    );
+    await openServer();
     await expect
       .poll(() => answers.some((status) => [403, 404].includes(status)), { timeout: 60_000 })
       .toBe(true);
