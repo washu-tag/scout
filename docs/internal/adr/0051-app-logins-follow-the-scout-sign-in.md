@@ -59,6 +59,10 @@ hidden frame in that page      --GET--->  the same path: a small page that empti
   upgrade renames is therefore cleared too. The browser does not send a cookie whose path does not match the clear
   route, so a launchpad setting names each such login cookie with its path: JupyterHub's cookies and Chat's
   `refresh_token`. The launchpad also names the ALB's cookies, which the ALB may hold back.
+- **Planted cookies.** A page on one host of the site can set a cookie for the whole site, and a clear cannot delete
+  that cookie. Superset, Grafana and JupyterHub therefore use login cookies with a `__Host-` name, which no other host
+  can set. For the other apps, a launchpad setting lists the login cookies. When a listed cookie still arrives after a
+  clear, the clear of that host has failed: the app stays closed, unless its host is already a clean host of the user.
 - **Browser storage.** Temporal keeps its login in the browser storage. For every host that is not a clean host of the
   current user (section "When the launchpad clears"), the launchpad page also loads the clear route in a hidden frame.
   The launchpad server answers that `GET` with a small page, whose script empties the host's browser storage and reports
@@ -172,11 +176,11 @@ requests would sign the user out after every sign-in.
 
 | App | Where the app login is | Special handling |
 |---|---|---|
-| Analytics (Superset) | cookie `session` | none |
-| Monitor (Grafana) | cookie `grafana_session` | none |
+| Analytics (Superset) | cookie `__Host-session` | none |
+| Monitor (Grafana) | cookie `__Host-grafana_session` | none |
 | Chat (Open WebUI 0.14.3) | cookies `token`, `oauth_session_id`, `oauth_id_token`; `refresh_token` with path `/api/v1/auths` | the route expires `refresh_token` with its path |
-| Orchestrator (Temporal UI) | cookie `refresh`, and browser storage | needs the browser storage cleared |
-| Notebooks (JupyterHub) | `jupyterhub-hub-login` with path `/hub/`; `jupyterhub-user-<name>` with path `/user/<name>/` | the route expires these names with their paths, and `jupyterhub-session-id` with its domain |
+| Orchestrator (Temporal UI) | cookies `refresh` and `user0`, and browser storage | needs the browser storage cleared |
+| Notebooks (JupyterHub) | cookies `__Host-jupyterhub-hub-login` and `__Host-jupyterhub-user-<name>`; before the `__Host-` names, `jupyterhub-hub-login` with path `/hub/` and `jupyterhub-user-<name>` with path `/user/<name>/` | the route expires the old names with their paths, and `jupyterhub-session-id` with its domain |
 | Lake (MinIO console) | cookies `token`, `idp-refresh-token` | none |
 | XNAT | cookie `JSESSIONID` | none |
 | Data Explorer | cookie `data_explorer_session` | none |
