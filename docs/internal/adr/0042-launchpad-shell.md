@@ -4,7 +4,7 @@
 **Status:** Accepted (amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md))
 **Decision Owner:** TAG Team
 
-**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** The launchpad clears the services' own sessions in the browser at Sign out and before each sign-in of the launchpad. The deep-link redirect becomes required on AWS, and the launchpad's `connect-src` also allows Scout's subdomains.
+**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** The launchpad clears the services' own sessions in the browser when the user of the browser changes. The deep-link redirect becomes required on AWS where that clearing is on, and the launchpad's `connect-src` also allows Scout's subdomains.
 
 ## Context
 
@@ -222,12 +222,12 @@ controls limit where it can send data.
     visible, and each minute while it is visible) and sends the whole window to sign
     in. A service's own session ending inside its frame is for that service to
     handle. (Amended by ADR 0051: the launchpad clears
-    the service's session before each sign-in of the launchpad.)
+    the service's session when the user of the browser changes.)
 - On edges without a header middleware (ADR 0035), the framing headers above are the
   service's own. The deep-link redirect is an exception to ADR 0035's shared edge:
   each site's edge adds it, since it depends on the edge's request matching. ADR 0035
-  itself is unchanged. (Amended by ADR 0051: Scout's own AWS
-  Ingresses carry the redirect, and every other framed app on AWS must carry it too.)
+  itself is unchanged. (Amended by ADR 0051: where a site turns the clearing of
+  app logins on, Scout's own AWS Ingresses carry the redirect, and every other framed app on AWS must carry it too.)
 - Popups opened from a sandboxed chip are blocked, including links in chat answers
   meant to open in a new tab. Report-viewer inside chat opens Scout pages through
   `scout:open`; chat itself can't.

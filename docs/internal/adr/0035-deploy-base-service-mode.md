@@ -5,7 +5,7 @@
 implemented on branch `feat/deploy-service-mode` (#679).
 **Decision Owner**: TAG Team
 
-**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** In mode `aws`, each app's Ingress carries the launchpad's deep-link redirect and shares an ALB group with an Ingress of the launchpad, which serves one path on that app's host without the OIDC login. On EKS Auto Mode the group comes from `group.name` in the IngressClassParams.
+**Amended by [ADR 0051](0051-app-logins-follow-the-scout-sign-in.md).** In mode `aws`, on a site that turns the clearing of app logins on, each app's Ingress carries the launchpad's deep-link redirect and shares an ALB group with an Ingress of the launchpad, which serves one path on that app's host without the OIDC login. On EKS Auto Mode the group comes from `group.name` in the IngressClassParams.
 
 ## Context
 
