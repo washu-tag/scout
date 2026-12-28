@@ -167,6 +167,7 @@ def test_minio_settings_are_checked_as_cluster_vars(values, cluster_vars):
         ("valkey_password", {}),
         ("superset_postgres_password", {}),
         ("launchpad_postgres_password", {"enable_notifications": "true"}),
+        ("report_viewer_db_password", {}),
     ],
 )
 def test_url_embedded_values_are_unreserved(values, cluster_vars, key, flags, bad):

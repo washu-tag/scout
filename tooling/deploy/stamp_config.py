@@ -14,8 +14,9 @@ Rewrites (operate on ``--deploy-dir`` in place; that dir must be a COPY):
     OCIRepository selects the haul digest and copies the original Helm layer.
     Sources retain the existing HelmRepository ownership boundary, including the
     shared Hive source used by its write and readonly overlays.
-  * Scout image ``values.image`` (``repository: ghcr.io/washu-tag/<image>`` +
-    sibling ``tag:``) -> the image's haul tag@digest.
+  * Scout image ``values.image`` (``repository: ghcr.io/washu-tag/<image>``, or
+    ``name:`` as the jupyterhub chart spells it, + sibling ``tag:``) -> the image's
+    haul tag@digest.
   * Inline Scout image literals ``image: ghcr.io/washu-tag/<image>:<tag>`` -> the
     image's haul tag@digest. Covers the keycloak CR image AND the hl7-transformer
     init-container image (both move in lockstep).
@@ -152,6 +153,22 @@ def _scalar(node):
     return node.value if isinstance(node, yaml.ScalarNode) else None
 
 
+def _values_image_repo(kv: dict):
+    """The Scout image repository of a ``values.image`` mapping, else None: the
+    ``repository:`` value, or ``name:`` (jupyterhub's ``singleuser.image``) when a
+    ``tag:`` sibling marks the mapping as an image. Chart refs are excluded."""
+    for key in ("repository", "name"):
+        repo = _scalar(kv.get(key))
+        if (
+            repo
+            and repo.startswith(WASHU)
+            and not repo.startswith(CHARTS_PREFIX)
+            and (key == "repository" or "tag" in kv)
+        ):
+            return repo
+    return None
+
+
 def _find_patches(text: str, images: dict, config_hash: str, rel: str):
     """Parse ``text``; return [(line0, new_line, Stamp)] for every placeholder.
 
@@ -186,14 +203,9 @@ def _find_patches(text: str, images: dict, config_hash: str, rel: str):
     def visit(node):
         if isinstance(node, yaml.MappingNode):
             kv = {k.value: v for k, v in node.value if isinstance(k, yaml.ScalarNode)}
-            # values.image: {repository: ghcr.io/washu-tag/<image>, tag: ...}
-            repo = _scalar(kv.get("repository"))
-            if (
-                repo
-                and repo.startswith(WASHU)
-                and not repo.startswith(CHARTS_PREFIX)
-                and "tag" in kv
-            ):
+            # values.image: {repository|name: ghcr.io/washu-tag/<image>, tag: ...}
+            repo = _values_image_repo(kv)
+            if repo and "tag" in kv:
                 name = repo[len(WASHU) :]
                 if name not in images:
                     raise StampError(
@@ -436,12 +448,7 @@ def verify_clean(deploy_dir) -> list:
                             rel, kv["version"].start_mark.line + 1
                         )
                     )
-                repo = _scalar(kv.get("repository"))
-                if (
-                    repo
-                    and repo.startswith(WASHU)
-                    and not repo.startswith(CHARTS_PREFIX)
-                ):
+                if _values_image_repo(kv):
                     tag = _scalar(kv.get("tag")) or ""
                     if not re.fullmatch(r"[\w][\w.-]{0,127}@sha256:[0-9a-f]{64}", tag):
                         problems.append(

@@ -35,6 +35,7 @@ EXPECTED_CHART_PLACEHOLDERS = {
     "keycloak-config-cli",
     "keycloak-fragment-reconciler",
     "launchpad",
+    "report-viewer",
 }
 
 # Every washu-tag values.image in deploy/base, by owning component. Counted,
@@ -46,6 +47,8 @@ EXPECTED_IMAGE_VALUES_TAGS = {
     "keycloak-fragment-reconciler": 1,
     "superset": 2,
     "launchpad": 1,
+    "report-viewer": 1,
+    "scout-notebook": 1,
 }
 
 # Every washu-tag image literal written inline rather than through values.image.
@@ -296,6 +299,34 @@ def test_verify_clean_catches_reordered_residual(tmp_path):
     )
     problems = verify_clean(tmp_path)
     assert any("latest" in p for p in problems)
+
+
+def test_name_tag_image_stamped_and_verified(tmp_path, haul):
+    """jupyterhub spells singleuser.image as `name:` + `tag:`; it stamps like
+    `repository:`, a residual one fails verify_clean, and a plain `name:` (no `tag:`
+    sibling) is not an image."""
+    images, charts = haul
+    base = tmp_path / "base" / "jh"
+    base.mkdir(parents=True)
+    original = (
+        "metadata:\n"
+        "  name: ghcr.io/washu-tag/not-an-image\n"
+        "spec:\n"
+        "  values:\n"
+        "    singleuser:\n"
+        "      image:\n"
+        "        name: ghcr.io/washu-tag/scout-notebook\n"
+        "        tag: latest\n"
+    )
+    (base / "r.yaml").write_text(original)
+    assert any("not digest-pinned: latest" in p for p in verify_clean(tmp_path))
+    stamps = stamp_tree(tmp_path, images, charts, "0")
+    assert [(s.kind, s.name) for s in stamps] == [
+        ("image-values-tag", "scout-notebook")
+    ]
+    text = (base / "r.yaml").read_text()
+    assert "tag: '" + images["scout-notebook"] + "'" in text
+    assert verify_clean(tmp_path) == []
 
 
 def test_sequence_first_key_inline_image(tmp_path, haul):

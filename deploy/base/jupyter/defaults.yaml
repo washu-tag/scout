@@ -1,0 +1,339 @@
+# The jupyter HelmRelease's site-changeable values: the defaults ansible/roles/jupyter
+# renders. A site changes any of them in its jupyter-site-values ConfigMap
+# (deploy/README.md maps the Ansible variables to these paths). Lists replace rather
+# than merge, so a site that changes one restates the whole list.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jupyter-defaults
+  namespace: '${scout_analytics_namespace}'
+  # helm-controller rolls the release when a repin changes only this ConfigMap.
+  labels:
+    reconcile.fluxcd.io/watch: Enabled
+data:
+  values.yaml: |
+    proxy:
+      service:
+        type: ClusterIP
+      chp:
+        # Idle keep-alive (CHP default 5s); above the fronting proxy's idle timeout
+        # (Traefik 90s, AWS ALB 60s) so the proxy closes idle connections first.
+        extraCommandLineFlags:
+          - --keep-alive-timeout=120000
+    hub:
+      service:
+        annotations:
+          # Scout's jupyterhub job scrapes /hub/metrics through the proxy with a bearer token.
+          prometheus.io/scrape: 'false'
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256M
+        limits:
+          cpu: 500m
+          memory: 512M
+      shutdownOnLogout: true
+      extraEnv:
+        # The realm's access-token lifespan in seconds (keycloak-config-cli
+        # lifespans.accessToken). The token-refresh hook derives its timing from it.
+        SCOUT_ACCESS_TOKEN_LIFESPAN: '300'
+      db:
+        pvc:
+          storage: 1Gi
+      extraVolumes:
+        # The site's branding ConfigMap; its favicon.ico is the hub logo, as under Ansible.
+        - name: scout-logo
+          configMap:
+            name: scout-logo
+            defaultMode: 0644
+            optional: true
+            items:
+              - key: favicon.ico
+                path: scout.png
+        - name: custom-templates
+          configMap:
+            name: jupyterhub-custom-templates
+            defaultMode: 0644
+      extraVolumeMounts:
+        - name: scout-logo
+          mountPath: /usr/local/share/jupyterhub/static/images/scout.png
+          subPath: scout.png
+          readOnly: true
+        - name: custom-templates
+          mountPath: /usr/local/share/jupyterhub/custom-templates
+          readOnly: true
+    cull:
+      enabled: true
+      timeout: 172800
+      every: 600
+      maxAge: 172800
+      removeNamedServers: true
+      concurrency: 10
+    prePuller:
+      # Pre-pull singleuser images onto the GPU node too, since that's where
+      # they actually run (ADR 0006).
+      extraTolerations:
+        - key: nvidia.com/gpu
+          value: present
+          effect: NoSchedule
+      hook:
+        enabled: true
+      continuous:
+        enabled: false
+    singleuser:
+      image:
+        pullPolicy: IfNotPresent
+      extraResource:
+        guarantees:
+          ephemeral-storage: 10Mi
+        limits:
+          ephemeral-storage: 10Gi
+      profileList:
+        - display_name: 'CPU Only'
+          slug: 'cpu'
+          description: 'CPU only environment for data analysis'
+          default: true
+          profile_options:
+            interface:
+              display_name: 'Interface'
+              choices:
+                jupyterlab:
+                  display_name: 'JupyterLab'
+                  kubespawner_override:
+                    default_url: '/lab'
+                vscode:
+                  display_name: 'VS Code'
+                  default: true
+                  kubespawner_override:
+                    default_url: '/vscode/'
+                terminal:
+                  display_name: 'Terminal'
+                  kubespawner_override:
+                    default_url: '/terminal/'
+            resource_allocation:
+              display_name: 'Size'
+              choices:
+                small:
+                  display_name: 'Small (1 CPU, 4Gi RAM)'
+                  kubespawner_override:
+                    cpu_guarantee: 0.5
+                    cpu_limit: 1
+                    mem_guarantee: '1G'
+                    mem_limit: '4G'
+                medium:
+                  display_name: 'Medium (2 CPU, 8Gi RAM)'
+                  kubespawner_override:
+                    cpu_guarantee: 1
+                    cpu_limit: 2
+                    mem_guarantee: '2G'
+                    mem_limit: '8G'
+                large:
+                  display_name: 'Large (4 CPU, 16Gi RAM)'
+                  default: true
+                  kubespawner_override:
+                    cpu_guarantee: 2
+                    cpu_limit: 4
+                    mem_guarantee: '4G'
+                    mem_limit: '16G'
+      # Required when enable_gpu_node_taint is set: singleuser pods are pinned
+      # to the GPU node (ADR 0006).
+      extraTolerations:
+        - key: nvidia.com/gpu
+          value: present
+          effect: NoSchedule
+      # Scout's own notebook env. No TRINO_USER: the scout SDK sends the user's
+      # Keycloak access token as the Bearer.
+      extraEnv:
+        HF_HOME: '/home/jovyan/models'
+        TRINO_HOST: 'trino.${scout_analytics_namespace}'
+        TRINO_PORT: '${trino_https_port}'
+        TRINO_SCHEME: 'https'
+        TRINO_CATALOG: 'delta'
+        TRINO_SCHEMA: 'default'
+        TRINO_CA_CERT: '/etc/trino-ca/ca.crt'
+        OLLAMA_URL: 'http://ollama.${scout_analytics_namespace}:11434'
+        OLLAMA_MODEL: 'gemma4-31b-long:latest'
+        # The extension manager is off: VS Code loads only the built-in extensions.
+        CODE_EXTENSIONSDIR: '/opt/code-server/extensions'
+      extraFiles:
+        jupyter-server-config:
+          mountPath: /etc/jupyter/jupyter_server_config.py
+          stringData: |
+            # Let JupyterLab frame Voila, and the launchpad frame JupyterLab (ADR 0042)
+            c.ServerApp.tornado_settings = {
+                'headers': {
+                    'Content-Security-Policy': "frame-ancestors 'self' https://${server_hostname}"
+                }
+            }
+
+            # Enable custom CSS loading for Scout branding
+            c.LabApp.custom_css = True
+        jupyter-resource-usage-overrides:
+          mountPath: /opt/conda/share/jupyter/lab/settings/overrides.json
+          data:
+            '@jupyter-server/resource-usage:topbar-item':
+              enable: true
+              refreshRate: 1000
+            '@jupyterlab/apputils-extension:themes':
+              adaptive-theme: true
+        lab-config:
+          mountPath: /etc/jupyter/labconfig/page_config.json
+          data:
+            disabledExtensions:
+              # Disable update announcements (news/update notifications)
+              '@jupyterlab/apputils-extension:announcements': true
+              # Disable Extension Manager UI (prevent users from installing extensions)
+              '@jupyterlab/extensionmanager-extension': true
+      storage:
+        type: dynamic
+        capacity: 10Gi
+        dynamic:
+          subPath: '{username}'
+        # The notebook skill-file volumes come from jupyter-knowledge-values.
+        extraVolumes:
+          jupyterlab-custom-css:
+            name: jupyterlab-custom-css
+            configMap:
+              name: jupyterlab-custom-css
+          jupyterlab-scout-logo:
+            name: jupyterlab-scout-logo
+            configMap:
+              name: scout-logo
+              optional: true
+              items:
+                - key: favicon.ico
+                  path: scout.png
+          scout-samples:
+            name: scout-samples
+            configMap:
+              name: scout-quickstart-samples
+              defaultMode: 0644
+          codex-requirements:
+            name: codex-requirements
+            configMap:
+              name: scout-codex-requirements
+              defaultMode: 0644
+          user-starter:
+            name: user-starter
+            configMap:
+              name: scout-user-starter-files
+              defaultMode: 0644
+          code-server-extension:
+            name: code-server-extension
+            configMap:
+              name: scout-code-server-extension
+              defaultMode: 0644
+          gateway-key:
+            name: gateway-key
+            configMap:
+              name: scout-gateway-key
+              defaultMode: 0755
+          vscode-extensions:
+            name: vscode-extensions
+            configMap:
+              name: scout-code-server-extensions
+              defaultMode: 0644
+          frame-location:
+            name: frame-location
+            configMap:
+              name: jupyter-frame-location
+          trino-ca:
+            name: trino-ca
+            configMap:
+              name: scout-internal-ca
+              items:
+                - key: ca.crt
+                  path: ca.crt
+        extraVolumeMounts:
+          jupyterlab-custom-css:
+            name: jupyterlab-custom-css
+            mountPath: /opt/scout/branding/custom.css
+            subPath: custom.css
+            readOnly: true
+          jupyterlab-scout-logo:
+            name: jupyterlab-scout-logo
+            mountPath: /opt/scout/branding/scout.png
+            subPath: scout.png
+            readOnly: true
+          scout-samples:
+            name: scout-samples
+            mountPath: /opt/scout/samples
+            readOnly: true
+          claude-code-managed:
+            name: claude-code-managed
+            mountPath: /etc/claude-code
+            readOnly: true
+          codex-requirements:
+            name: codex-requirements
+            mountPath: /etc/codex/requirements.toml
+            subPath: requirements.toml
+            readOnly: true
+          vscode-knowledge:
+            name: vscode-knowledge
+            mountPath: /opt/scout/vscode
+            readOnly: true
+          user-starter:
+            name: user-starter
+            mountPath: /opt/scout/user-starter
+            readOnly: true
+          code-server-extension-package:
+            name: code-server-extension
+            mountPath: /usr/lib/code-server/lib/vscode/extensions/scout/package.json
+            subPath: package.json
+            readOnly: true
+          code-server-extension-main:
+            name: code-server-extension
+            mountPath: /usr/lib/code-server/lib/vscode/extensions/scout/extension.js
+            subPath: extension.js
+            readOnly: true
+          code-server-extension-chat-models:
+            name: code-server-extension
+            mountPath: /usr/lib/code-server/lib/vscode/extensions/scout/chat-models.js
+            subPath: chat-models.js
+            readOnly: true
+          gateway-key:
+            name: gateway-key
+            mountPath: /opt/scout/gateway-key
+            readOnly: true
+          gateway-key-command:
+            name: gateway-key
+            mountPath: /usr/local/bin/scout-set-key
+            subPath: scout-set-key
+            readOnly: true
+          gateway-key-login:
+            name: gateway-key
+            mountPath: /etc/profile.d/scout-codex-key.sh
+            subPath: codex-key.sh
+            readOnly: true
+          vscode-extensions:
+            name: vscode-extensions
+            mountPath: /opt/code-server/extensions
+            readOnly: true
+          # A prebuilt JupyterLab extension that keeps the launchpad's address bar on the open page.
+          frame-location:
+            name: frame-location
+            mountPath: /opt/conda/share/jupyter/labextensions/scout-frame-location
+            readOnly: true
+          trino-ca:
+            name: trino-ca
+            mountPath: /etc/trino-ca
+            readOnly: true
+      # The rules below limit notebooks' egress; keeps Scout's staging guard from widening them.
+      extraLabels:
+        scout.xnat.org/own-egress-policy: 'true'
+      networkPolicy:
+        egress:
+          # Allow access to Ollama for AI model inference
+          - to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: '${scout_analytics_namespace}'
+            ports:
+              - port: 11434
+          # Allow access to Trino for SQL queries (HTTPS with JWT auth)
+          - to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: '${scout_analytics_namespace}'
+            ports:
+              - port: ${trino_https_port}

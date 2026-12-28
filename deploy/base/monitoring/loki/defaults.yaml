@@ -1,0 +1,40 @@
+# The Ansible loki role's defaults, which loki-site-values overrides (deploy/README.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-defaults
+  namespace: '${prometheus_namespace}'
+  # helm-controller rolls the release when a repin changes only this ConfigMap.
+  labels:
+    reconcile.fluxcd.io/watch: Enabled
+data:
+  values.yaml: |
+    loki:
+      analytics:
+        reporting_enabled: false
+      pattern_ingester:
+        enabled: true
+      limits_config:
+        allow_structured_metadata: true
+        volume_enabled: true
+        retention_period: 672h
+      ruler:
+        enable_api: true
+    singleBinary:
+      persistence:
+        enabled: true
+      resources:
+        requests:
+          cpu: 250m
+          memory: 1Gi
+        limits:
+          cpu: 2
+          memory: 2Gi
+    # Memcached caches (MB; the chart sizes the pod at allocatedMemory * 1.2). The role's
+    # dev defaults, well under upstream's 8192/1024.
+    chunksCache:
+      enabled: true
+      allocatedMemory: 512
+    resultsCache:
+      enabled: true
+      allocatedMemory: 256

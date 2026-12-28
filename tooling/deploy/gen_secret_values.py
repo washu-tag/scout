@@ -30,13 +30,15 @@ DEFAULT_REQUIRED = _REPO / "deploy" / "required-secret-values.txt"
 
 # One set for every value, safe in the single-quoted templates, the realm JSON and the
 # sourced config.env. The superset chart and the launchpad-db-secret template paste
-# URL_VALUES into redis:// and postgresql:// URLs, so those also leave out + / =.
+# URL_VALUES into redis:// and postgresql:// URLs (report-viewer-env's database_url
+# too), so those also leave out + / =.
 SAFE_CHARS = re.compile(r"[A-Za-z0-9._~+/=-]+")
 URL_CHARS = re.compile(r"[A-Za-z0-9._~-]+")
 URL_VALUES = {
     "valkey_password",
     "superset_postgres_password",
     "launchpad_postgres_password",
+    "report_viewer_db_password",
 }
 
 # ansible/inventory.example.yaml placeholders, never real credentials (its generated
@@ -59,6 +61,8 @@ FIXED_NAMES = {
     "keycloak_postgres_user": "keycloak",
     "superset_postgres_user": "superset",
     "superset_database": "superset",
+    "report_viewer_db_user": "report_viewer",
+    "report_viewer_database": "report_viewer",
 }
 
 
