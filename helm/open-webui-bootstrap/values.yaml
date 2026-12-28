@@ -32,6 +32,11 @@ bootstrap:
 # ignored by the script — harmless.
 secretName: open-webui-secrets
 
+# Extra env, volumes and mounts for the bootstrap Job only; the CronJob never opens the database.
+env: []
+volumes: []
+volumeMounts: []
+
 # Job behavior. backoffLimit=1 because retries don't help: if bootstrap fails
 # it's because OWUI is unreachable or config is malformed, and retrying won't
 # fix either. ttlSecondsAfterFinished cleans the Pod after an hour so kubectl
@@ -63,8 +68,8 @@ persistentConfig:
   # true/false; null = skip.
   enable_tags_generation: null
   enable_follow_up_generation: null
-  # OWUI's session JWT lifetime, e.g. '28800s'. Empty = skip.
-  jwt_expires_in: ''
+  # OWUI's browser session lifetime, e.g. '28800s'. Empty = skip.
+  browser_session_max_age: ''
 
 # OWUI Functions (filter / pipe / action). Each entry mirrors the inventory
 # shape: id, name, description, source_file (a filename in files/payloads/),

@@ -1,10 +1,10 @@
 <#import "template.ftl" as layout>
 <@layout.registrationLayout; section>
     <#if section = "header">
-        ${msg("termsTitle")}
+        ${msg("termsTitle", realm.displayName)}
     <#elseif section = "form">
     <div id="kc-terms-text" style="text-align: left; line-height: 1.6;">
-        ${kcSanitize(msg("termsBody"))?no_esc}
+        ${kcSanitize(msg("termsBody", realm.displayName))?no_esc}
     </div>
     <form class="form-actions" action="${url.loginAction}" method="POST" id="kc-terms-form">
         <input class="pf-c-button pf-m-primary pf-m-block btn-lg" name="accept" id="kc-accept" type="submit" value="${msg("doAccept")}"/>

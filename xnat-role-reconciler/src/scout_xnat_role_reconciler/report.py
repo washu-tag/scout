@@ -1,19 +1,28 @@
-"""State log lines: written when a state begins or its value changes."""
+"""State log lines: written when a state begins or its value changes.
+
+No account sync line carries a first name, last name or email.
+"""
 
 import logging
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from .executor import ChangeResult
+from .executor import AccountResult, ChangeResult
 from .logfmt import event
 from .metrics import OUTCOME_UNKNOWN, Metrics
 from .model import (
     APPROVAL_GROUPS,
+    AccountAction,
+    AccountChange,
+    AccountPlan,
     Action,
+    BlockReason,
     Change,
     CheckResult,
     MappingPlan,
     Outcome,
     SkipReason,
+    UserFacts,
 )
 
 
@@ -205,3 +214,184 @@ def report_plan(states: States, role: str, plan: MappingPlan, dry: bool) -> None
                 dry_run=True,
             )
     states.retain("planned", planned, role)
+
+
+# The write whose confirmed result an APPLIED item logs; an enable logs its
+# confirmed writes one by one.
+_WRITES = {AccountAction.DISABLE: "set_enabled", AccountAction.CREATE: "create"}
+
+
+def _users(users: Iterable[str]) -> str:
+    return ",".join(sorted(users))
+
+
+def account_failed_key(change: AccountChange) -> tuple:
+    return ("account_failed", change.action.value, change.subject)
+
+
+def account_planned_key(change: AccountChange) -> tuple:
+    return ("account_planned", change.action.value, change.subject)
+
+
+def blocked_key(user: str, login: str) -> tuple:
+    return ("blocked", user, login)
+
+
+def report_block(
+    states: States,
+    user: str,
+    login: str,
+    reason: BlockReason,
+    dry: bool,
+    status: int = 0,
+) -> None:
+    states.report(
+        blocked_key(user, login),
+        reason,
+        logging.WARNING,
+        "account_blocked",
+        keycloak_user=user,
+        login=login,
+        reason=reason,
+        dry_run=dry,
+        status=status,
+    )
+
+
+def report_approval_groups(
+    states: States, facts: UserFacts, read_failures: Mapping[str, int]
+) -> None:
+    active: set[tuple] = set()
+    for group in APPROVAL_GROUPS:
+        if group in facts.members:
+            continue
+        reason = (
+            SkipReason.GROUP_READ_FAILED
+            if group in read_failures
+            else SkipReason.GROUP_MISSING
+        )
+        status = read_failures.get(group, 0)
+        key = ("approval_group", group)
+        active.add(key)
+        states.report(
+            key,
+            (reason, status),
+            logging.WARNING,
+            "approval_group_unavailable",
+            group=group,
+            reason=reason,
+            status=status,
+        )
+    states.retain("approval_group", active)
+
+
+def report_account_plan(states: States, plan: AccountPlan, dry: bool) -> None:
+    for (user, login), block in plan.blocked.items():
+        report_block(states, user, login, block.reason, dry)
+    if not dry:
+        return
+    for change in (*plan.disables, *plan.enables, *plan.creates):
+        states.report(
+            account_planned_key(change),
+            True,
+            logging.INFO,
+            "account_planned",
+            action=change.action,
+            login=change.login,
+            keycloak_user=change.user or _users(change.users),
+            dry_run=True,
+        )
+
+
+def report_account_change(
+    metrics: Metrics, states: States, change: AccountChange, result: AccountResult
+) -> None:
+    """An enable item's confirmed writes first, whatever the outcome, then
+    the outcome. A failure that repeats for the same change is logged at
+    ERROR once, then at DEBUG. Blocks are logged by the worker as it records
+    them."""
+    action = change.action
+    key = account_failed_key(change)
+    if result.enable_confirmed:
+        metrics.account_changes.labels(action.value).inc()
+        _account_written(logging.INFO, "set_enabled", change, result)
+    if result.verify_confirmed:
+        _account_written(logging.INFO, "set_verified", change, result)
+    if result.outcome is Outcome.APPLIED:
+        states.current.pop(key, None)
+        if action is not AccountAction.ENABLE:
+            metrics.account_changes.labels(action.value).inc()
+            _account_written(logging.INFO, _WRITES[action], change, result)
+    elif result.outcome is Outcome.SENT:
+        states.current.pop(key, None)
+        metrics.account_change_failures.labels(
+            action.value, "confirm_read_failed"
+        ).inc()
+        _account_written(
+            logging.WARNING,
+            result.last_write,
+            change,
+            result,
+            confirmed=False,
+            status=result.status,
+        )
+    elif result.outcome is Outcome.DROPPED:
+        states.current.pop(key, None)
+        event(logging.INFO, "account_change_dropped", action=action, login=change.login)
+    elif result.outcome is Outcome.BLOCKED:
+        states.current.pop(key, None)
+    else:
+        failure = result.failure or "not_confirmed"
+        metrics.account_change_failures.labels(action.value, failure).inc()
+        states.report(
+            key,
+            (failure, result.status),
+            logging.ERROR,
+            "account_change_failed",
+            repeat_level=logging.DEBUG,
+            action=action,
+            login=change.login,
+            keycloak_user=change.user or _users(change.users),
+            reason=failure,
+            status=result.status,
+        )
+
+
+def _account_written(
+    level: int,
+    write: str,
+    change: AccountChange,
+    result: AccountResult,
+    **extra: object,
+) -> None:
+    """The log line of one write of an account item."""
+    login = change.login
+    if write == "set_verified":
+        event(level, "account_verified", login=login, **extra)
+    elif write == "create":
+        event(
+            level,
+            "account_created",
+            login=login,
+            keycloak_user=change.user,
+            dry_run=False,
+            **extra,
+        )
+    elif change.action is AccountAction.DISABLE:
+        event(
+            level,
+            "account_disabled",
+            login=login,
+            keycloak_user=_users(result.keycloak_users),
+            dry_run=False,
+            **extra,
+        )
+    else:
+        event(
+            level,
+            "account_enabled",
+            login=login,
+            keycloak_user=_users(result.users),
+            dry_run=False,
+            **extra,
+        )

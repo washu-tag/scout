@@ -59,13 +59,11 @@ ingress:
   path: /
   hosts:
     - '{{ oauth2_proxy_subdomain }}.{{ server_hostname }}'
-# Hash every *.html template in files/ so that editing any of them flips
-# this annotation → Helm sees a spec change → pod rolls and re-reads the
-# templates (oauth2-proxy only loads them at startup). Glob-based so new
-# template files are auto-covered without editing this line. Matches the
-# config-hash pattern already used by the keycloak role.
+# oauth2-proxy loads its templates only at startup. Hash them as the last apply left
+# their ConfigMap, after the deploy task filled in scout_docs_url, product_name and
+# scout_env, so an edited file or a new name rolls the pod.
 podAnnotations:
-  scout/templates-hash: '{{ lookup("pipe", "cat " + role_path + "/files/*.html | sha256sum | cut -c1-16") }}'
+  scout/templates-hash: '{{ (oauth2_proxy_templates_configmap.results | last).result.data | to_json(sort_keys=true) | hash("sha256") | truncate(16, True, "") }}'
 extraVolumes:
   - name: oauth2-proxy-templates
     configMap:

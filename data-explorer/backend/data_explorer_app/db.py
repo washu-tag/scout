@@ -1,0 +1,145 @@
+"""Data Explorer's Postgres: one connection pool for every record the app keeps, and its schema,
+brought up to date a version at a time when the app starts."""
+
+from uuid import UUID
+
+import psycopg
+from fastapi import HTTPException
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
+
+# What a call to the database raises while Postgres is out of reach, or before the app has
+# started or once it has stopped.
+OUTAGES = (PoolTimeout, PoolClosed, psycopg.OperationalError)
+UNAVAILABLE = "Data Explorer's storage is temporarily unavailable."
+
+# Each entry takes the schema from the version before it to the next; the first creates it.
+# schema_version records the versions applied.
+MIGRATIONS = (
+    """
+CREATE TABLE people (
+    username text PRIMARY KEY,
+    name text NOT NULL DEFAULT '',
+    seen_at timestamptz NOT NULL DEFAULT now(),
+    xnat_at timestamptz
+);
+CREATE TABLE worklists (
+    id uuid PRIMARY KEY,
+    name text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('qc', 'annotate')),
+    ask text NOT NULL DEFAULT '',
+    filter jsonb NOT NULL DEFAULT '{}',
+    created_by text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE members (
+    worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
+    username text NOT NULL,
+    role text NOT NULL CHECK (role IN ('owner', 'reader')),
+    added_by text NOT NULL,
+    added_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (worklist_id, username)
+);
+CREATE INDEX members_username_idx ON members (username);
+CREATE TABLE items (
+    worklist_id uuid NOT NULL REFERENCES worklists ON DELETE CASCADE,
+    session_id text NOT NULL,
+    project text NOT NULL,
+    position integer NOT NULL,
+    state text NOT NULL DEFAULT 'todo' CHECK (state IN ('todo', 'done', 'skipped')),
+    assignee text,
+    assigned_at timestamptz,
+    done_by text,
+    done_at timestamptz,
+    result jsonb,
+    PRIMARY KEY (worklist_id, session_id)
+);
+CREATE INDEX items_position_idx ON items (worklist_id, position);
+CREATE TABLE events (
+    id bigserial PRIMARY KEY,
+    worklist_id uuid NOT NULL,
+    session_id text,
+    actor text NOT NULL,
+    action text NOT NULL,
+    detail jsonb,
+    at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX events_worklist_idx ON events (worklist_id, id);
+CREATE TABLE downloads (
+    id uuid PRIMARY KEY,
+    username text NOT NULL,
+    mode text NOT NULL,
+    sessions jsonb NOT NULL,
+    scan_types jsonb NOT NULL,
+    formats jsonb NOT NULL,
+    layout text NOT NULL,
+    simplified boolean NOT NULL,
+    catalog text,
+    size bigint,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    status text NOT NULL DEFAULT 'started',
+    files_total integer,
+    files_done integer,
+    bytes_total bigint,
+    bytes_done bigint,
+    failed integer,
+    updated_at timestamptz
+);
+CREATE INDEX downloads_user_idx ON downloads (username, created_at);
+CREATE TABLE access_requests (
+    project text NOT NULL,
+    username text NOT NULL,
+    role text NOT NULL CHECK (role IN ('owner', 'member', 'collaborator')),
+    note text NOT NULL DEFAULT '',
+    asked_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project, username)
+);
+""",
+)
+
+
+class Database:
+    def __init__(self, url: str):
+        self.kwargs = {
+            "row_factory": dict_row,
+            "connect_timeout": 3,
+            "options": "-c statement_timeout=5000 -c lock_timeout=3000",
+        }
+        self.pool = AsyncConnectionPool(
+            url, open=False, min_size=1, max_size=5, timeout=3, kwargs=self.kwargs
+        )
+
+    async def open(self):
+        await self.pool.open(wait=True, timeout=10)
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(734031006)")
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_version (version integer PRIMARY KEY,"
+                " applied_at timestamptz NOT NULL DEFAULT now())"
+            )
+            row = await (
+                await conn.execute("SELECT max(version) AS v FROM schema_version")
+            ).fetchone()
+            current = row["v"] or 0
+            for version, sql in enumerate(MIGRATIONS[current:], current + 1):
+                await conn.execute(sql)
+                await conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (%s)", (version,)
+                )
+
+    async def close(self):
+        await self.pool.close()
+
+    def connection(self):
+        return self.pool.connection()
+
+
+def uuid_or_404(value, message: str) -> UUID:
+    try:
+        return UUID(value)
+    except (ValueError, TypeError):
+        raise HTTPException(404, message) from None
+
+
+def iso(value) -> str | None:
+    return value.isoformat() if value else None

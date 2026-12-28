@@ -203,7 +203,9 @@ controls limit where it can send data.
   - Where the edge can't set a service's headers (an ALB) and the service can't be
     configured to admit the launchpad, a site has to rewrite its headers, or its chip
     shows a blank frame there. The Temporal UI is one: it sends
-    `X-Frame-Options: SAMEORIGIN` and no `frame-ancestors`.
+    `X-Frame-Options: SAMEORIGIN` and no `frame-ancestors`. (Amended 2026-12: #1242
+    gives the Temporal UI its own ALB on aws, with a listener CSP that admits the
+    launchpad, and closes `/render` there, so its markdown doesn't render on aws.)
 - Every edge must implement the deep-link contract. Without it, links into a service
   open the service without the rail, but still work.
 - Reopening at the same page has limits: a page that doesn't report its address

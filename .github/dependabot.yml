@@ -45,6 +45,17 @@ updates:
     open-pull-requests-limit: 0
 
   - package-ecosystem: 'gradle'
+    directory: '/hive-metastore'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: 'gradle'
     directory: '/keycloak/event-listener'
     schedule:
       interval: 'weekly'
@@ -90,6 +101,28 @@ updates:
 
   - package-ecosystem: 'npm'
     directory: '/report-viewer/frontend'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: 'uv'
+    directory: '/data-explorer'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: 'npm'
+    directory: '/data-explorer/frontend'
     schedule:
       interval: 'weekly'
     commit-message:

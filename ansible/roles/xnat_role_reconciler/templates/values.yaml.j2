@@ -19,6 +19,10 @@ mappings: {{ xnat_role_reconciler_mappings | to_json }}
 
 dryRun: {{ xnat_role_reconciler_dry_run | bool | to_json }}
 
+accountSync:
+  enabled: {{ xnat_role_reconciler_account_sync | bool | to_json }}
+  dryRun: {{ xnat_role_reconciler_account_sync_dry_run | bool | to_json }}
+
 networkPolicy:
   prometheusNamespace: '{{ prometheus_namespace }}'
   keycloakNamespace: '{{ keycloak_namespace }}'

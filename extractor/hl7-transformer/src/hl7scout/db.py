@@ -1,10 +1,9 @@
+import functools
 import os
 
+import botocore.session
 import psycopg
 from temporalio import activity
-
-
-_connection_args = None
 
 FILE_STATUSES_COLS = (
     "file_path",
@@ -19,19 +18,36 @@ COPY file_statuses ({", ".join(FILE_STATUSES_COLS)}) FROM STDIN (FORMAT BINARY)
 """
 
 
+@functools.cache
+def _rds_client(region):
+    return botocore.session.get_session().create_client("rds", region_name=region)
+
+
 def get_db_connection_args():
-    """Connect to the PostgreSQL database."""
-    global _connection_args
-    if _connection_args is None:
-        # Load database configuration from environment variables
-        _connection_args = {
-            "host": os.getenv("DB_HOST"),
-            "port": os.getenv("DB_PORT", "5432"),
-            "dbname": os.getenv("DB_NAME"),
+    """psycopg connect kwargs; with DB_IAM_USER, a new RDS IAM token as password."""
+    args = {
+        "host": os.getenv("DB_HOST"),
+        "port": os.getenv("DB_PORT") or "5432",
+        "dbname": os.getenv("DB_NAME"),
+    }
+    iam_user = os.getenv("DB_IAM_USER")
+    if not iam_user:
+        return {
+            **args,
             "user": os.getenv("DB_USER"),
             "password": os.getenv("DB_PASSWORD"),
         }
-    return _connection_args
+    # botocore falls back to AWS_DEFAULT_REGION but doesn't read AWS_REGION.
+    token = _rds_client(os.getenv("AWS_REGION")).generate_db_auth_token(
+        DBHostname=args["host"], Port=int(args["port"]), DBUsername=iam_user
+    )
+    return {
+        **args,
+        "user": iam_user,
+        "password": token,
+        "sslmode": "verify-full",
+        "sslrootcert": os.getenv("PGSSLROOTCERT") or "/etc/rds/global-bundle.pem",
+    }
 
 
 def write_errors(

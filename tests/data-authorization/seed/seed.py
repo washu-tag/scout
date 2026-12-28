@@ -101,6 +101,13 @@ def main() -> None:
             "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
         )
         .config("spark.hadoop.hive.metastore.uris", hive_uri)
+        # The image's Hive client, as the chart's spark-defaults configure it.
+        .config("spark.sql.hive.metastore.version", "3.1.3")
+        .config("spark.sql.hive.metastore.jars", "path")
+        .config(
+            "spark.sql.hive.metastore.jars.path",
+            "file:///opt/spark/hive-3.1.3/*.jar",
+        )
         .config("spark.sql.warehouse.dir", warehouse)
         .config(
             "spark.sql.extensions",

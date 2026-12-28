@@ -13,10 +13,12 @@ spec:
       {{- include "hl7log-extractor.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
       annotations:
+        # Roll the pod when application.yaml changes: it is a subPath mount, which doesn't hot-reload.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
       labels:
         {{- include "hl7log-extractor.labels" . | nindent 8 }}
         {{- with .Values.podLabels }}

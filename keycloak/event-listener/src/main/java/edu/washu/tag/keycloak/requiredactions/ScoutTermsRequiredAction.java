@@ -188,7 +188,7 @@ public class ScoutTermsRequiredAction implements RequiredActionProvider, Require
 
     @Override
     public String getDisplayText() {
-        return "Accept Scout Terms of Use";
+        return "Accept Terms of Use";
     }
 
     @Override

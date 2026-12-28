@@ -3,6 +3,7 @@ import { requestModel, requestOrigin, unframedHosts } from '@/lib/catalog/reques
 import { shellSections } from '@/lib/catalog/shell';
 import { getDocsUrl } from '@/lib/docsUrl';
 import { notificationsEnabled } from '@/lib/notifications/settings';
+import { siteName } from '@/lib/site';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +13,7 @@ export default async function ShellLayout({ children }: { children: React.ReactN
       sections={shellSections(await requestModel())}
       origin={await requestOrigin()}
       unframed={unframedHosts()}
-      environment={process.env.SCOUT_ENV ?? 'local'}
+      siteName={siteName()}
       docsUrl={getDocsUrl()}
       notices={notificationsEnabled()}
     >

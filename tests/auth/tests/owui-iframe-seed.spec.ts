@@ -23,42 +23,32 @@ test('new users get iframeSandbox settings enabled', async ({ page }) => {
 
   await signInToScout(page, `https://chat.${hostname}/`, { username, password });
 
-  // The edge opens chat inside the launchpad (ADR 0042), so the token is in chat's frame.
-  await expect
-    .poll(
-      () =>
-        page.frames().some((f) => new URL(f.url() || 'about:blank').host === `chat.${hostname}`),
-      {
-        timeout: 60000,
-      },
-    )
-    .toBe(true);
-  const chat = page
-    .frames()
-    .find((f) => new URL(f.url() || 'about:blank').host === `chat.${hostname}`)!;
-
-  // Wait for the JWT the OAuth callback stores (0.13's socket.io never lets networkidle settle).
-  // waitForFunction retries an evaluation the sign-in redirect cut off and throws on real errors.
-  const token = await (
-    await chat.waitForFunction(() => localStorage.getItem('token'), undefined, { timeout: 30000 })
-  ).jsonValue();
+  // The edge opens chat inside the launchpad (ADR 0042). Open WebUI keeps its sign-in in that frame's
+  // cookies, so the settings request is a same-origin fetch from the frame. A sign-in redirect can cut
+  // an evaluation off; the poll tries again.
+  const chat = () =>
+    page.frames().find((f) => new URL(f.url() || 'about:blank').host === `chat.${hostname}`);
 
   await expect
     .poll(
       async () => {
-        const resp = await page.request.get(`https://chat.${hostname}/api/v1/users/user/settings`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!resp.ok()) return null;
-        const body = (await resp.json()) as {
-          ui?: { iframeSandboxAllowSameOrigin?: boolean; iframeSandboxAllowForms?: boolean };
-        };
-        return {
-          sameOrigin: body?.ui?.iframeSandboxAllowSameOrigin ?? null,
-          forms: body?.ui?.iframeSandboxAllowForms ?? null,
-        };
+        const frame = chat();
+        if (!frame) return null;
+        return frame
+          .evaluate(async () => {
+            const resp = await fetch('/api/v1/users/user/settings');
+            if (!resp.ok) return null;
+            const body = (await resp.json()) as {
+              ui?: { iframeSandboxAllowSameOrigin?: boolean; iframeSandboxAllowForms?: boolean };
+            };
+            return {
+              sameOrigin: body?.ui?.iframeSandboxAllowSameOrigin ?? null,
+              forms: body?.ui?.iframeSandboxAllowForms ?? null,
+            };
+          })
+          .catch(() => null);
       },
-      { timeout: 15000, intervals: [500, 1000, 2000, 3000] },
+      { timeout: 90000, intervals: [500, 1000, 2000, 3000] },
     )
     .toEqual({ sameOrigin: true, forms: true });
 });

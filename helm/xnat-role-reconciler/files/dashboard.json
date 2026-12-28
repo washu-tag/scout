@@ -233,7 +233,7 @@
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "${loki}" },
-          "expr": "{namespace=\"$namespace\", container=\"reconciler\"} |~ \"event=(role_granted|role_removed|change_failed|change_dropped|mapping_skipped|pending_user|local_holder|backoff|backoff_end|request_unavailable|xnat_signin_rejected|xnat_signin_failed|xnat_access_refused|xnat_password_changed|role_remains|check_failed|config_invalid|step_error|holder_read_failed|link_read_failed|login_list_failed|full_read_list_failed|full_read_complete|protected_settings_unreadable|account_unreadable|user_lookup_failed)\""
+          "expr": "{namespace=\"$namespace\", container=\"reconciler\"} |~ \"event=(role_granted|role_removed|change_failed|change_dropped|mapping_skipped|pending_user|local_holder|backoff|backoff_end|request_unavailable|xnat_signin_rejected|xnat_signin_failed|xnat_access_refused|xnat_password_changed|role_remains|check_failed|config_invalid|step_error|holder_read_failed|roles_read_failed|link_read_failed|login_list_failed|full_read_list_failed|full_read_complete|protected_settings_unreadable|account_unreadable|user_lookup_failed|account_created|account_disabled|account_enabled|account_verified|account_blocked|account_planned|account_change_failed|account_change_dropped|approval_group_unavailable|profiles_read_failed)\""
         }
       ]
     }

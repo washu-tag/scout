@@ -1,4 +1,5 @@
-import { Pool } from 'pg';
+import { Pool, type ClientConfig } from 'pg';
+import { databaseConfig } from './connection';
 import { databaseUrl } from './settings';
 
 // Each entry runs once, in order, in one transaction with the version it brings
@@ -96,9 +97,9 @@ export async function cleanup(pool: Pool): Promise<void> {
   );
 }
 
-export function createPool(connectionString: string): Pool {
+export function createPool(config: ClientConfig): Pool {
   const pool = new Pool({
-    connectionString,
+    ...config,
     max: 10,
     connectionTimeoutMillis: 5_000,
     statement_timeout: 10_000,
@@ -112,17 +113,21 @@ interface State {
   pool: Pool;
   migrated: boolean;
   migrating: Promise<void> | null;
-  cleanup?: NodeJS.Timeout;
 }
 
 // One pool per process: Next.js can load this module once per route bundle.
-const shared = globalThis as typeof globalThis & { launchpadNotifications?: State };
+const shared = globalThis as typeof globalThis & {
+  launchpadNotifications?: State;
+  launchpadNotificationsCleanup?: NodeJS.Timeout;
+};
 
 function state(): State {
   if (shared.launchpadNotifications) return shared.launchpadNotifications;
-  const url = databaseUrl();
-  if (!url) throw new Error('LAUNCHPAD_DATABASE_URL is not set');
-  shared.launchpadNotifications = { pool: createPool(url), migrated: false, migrating: null };
+  shared.launchpadNotifications = {
+    pool: createPool(databaseConfig()),
+    migrated: false,
+    migrating: null,
+  };
   return shared.launchpadNotifications;
 }
 
@@ -148,11 +153,10 @@ export function startNotifications(): void {
     () => console.log('[notifications] database schema is current'),
     (err) => console.error('[notifications] database migration failed', err.message),
   );
-  const current = state();
-  current.cleanup ??= setInterval(() => {
+  shared.launchpadNotificationsCleanup ??= setInterval(() => {
     database()
       .then(cleanup)
       .catch((err) => console.error('[notifications] retention cleanup failed', err.message));
   }, CLEANUP_MS);
-  current.cleanup.unref();
+  shared.launchpadNotificationsCleanup.unref();
 }

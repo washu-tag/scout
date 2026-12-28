@@ -189,6 +189,7 @@ function sortRows(list: Row[], col: SortCol, dir: SortDir): Row[] {
 type Confirm = null | 'promote' | 'demote' | 'offboard';
 
 interface DrawerProps {
+  siteName: string;
   user: Row;
   schema: AttrSchema[];
   groups: ManagedGroup[];
@@ -247,6 +248,7 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 function UserDrawer({
+  siteName,
   user,
   schema,
   groups,
@@ -513,6 +515,7 @@ function UserDrawer({
         {/* Footer: confirm prompt, or the primary save/approve action */}
         {confirm ? (
           <ConfirmFooter
+            siteName={siteName}
             confirm={confirm}
             display={display}
             error={error}
@@ -582,6 +585,7 @@ function UserDrawer({
 
 // Confirm prompt shown in the drawer footer for the privileged actions.
 function ConfirmFooter({
+  siteName,
   confirm,
   display,
   error,
@@ -589,6 +593,7 @@ function ConfirmFooter({
   onCancel,
   onConfirm,
 }: {
+  siteName: string;
   confirm: Exclude<Confirm, null>;
   display: string;
   error: string | null;
@@ -598,17 +603,17 @@ function ConfirmFooter({
 }) {
   const copy = {
     promote: {
-      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just Scout app admin.`,
+      text: `Promote ${display} to admin? This grants full Keycloak realm-admin, not just ${siteName} admin.`,
       label: 'Promote',
       danger: false,
     },
     demote: {
-      text: `Remove ${display}'s admin role? They keep their Scout access.`,
+      text: `Remove ${display}'s admin role? They keep their ${siteName} access.`,
       label: 'Demote',
       danger: false,
     },
     offboard: {
-      text: `Remove all of ${display}'s Scout access? They return to the Pending list.`,
+      text: `Remove all of ${display}'s ${siteName} access? They return to the Pending list.`,
       label: 'Remove access',
       danger: true,
     },
@@ -767,7 +772,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'admin', label: 'Admins' },
 ];
 
-export default function UsersClient() {
+export default function UsersClient({ siteName }: { siteName: string }) {
   const { data: session, status } = useSession();
   const [schema, setSchema] = useState<AttrSchema[]>([]);
   const [groups, setGroups] = useState<ManagedGroup[]>([]);
@@ -1093,6 +1098,7 @@ export default function UsersClient() {
 
       {selected && (
         <UserDrawer
+          siteName={siteName}
           user={selected}
           schema={schema}
           groups={groups}

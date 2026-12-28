@@ -1,0 +1,19 @@
+---
+# One case of site-names.yaml, which passes the names as extra-vars.
+- name: Check the names and require the ones roles read
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check the names
+      ansible.builtin.include_role:
+        name: ../../../roles/scout_common
+        tasks_from: site_names
+        public: true
+
+    - name: Require the trimmed names, XNAT for an empty product_name
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - scout_product_name == expected_product_name
+          - scout_site_name == expected_site_name

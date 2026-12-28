@@ -9,6 +9,10 @@ export function notificationsEnabled(): boolean {
   return databaseUrl() !== undefined;
 }
 
+export function rdsIamAuth(): boolean {
+  return process.env.LAUNCHPAD_DATABASE_RDS_IAM_AUTH === 'true';
+}
+
 function list(value: string | undefined, separator: string): string[] {
   return (value ?? '')
     .split(separator)

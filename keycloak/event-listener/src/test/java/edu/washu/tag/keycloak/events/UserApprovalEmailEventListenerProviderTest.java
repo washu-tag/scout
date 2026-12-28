@@ -42,6 +42,18 @@ class UserApprovalEmailEventListenerProviderTest {
     }
 
     @Test
+    void productName_is_the_realm_display_name_trimmed() {
+        assertEquals("Example Imaging",
+                UserApprovalEmailEventListenerProvider.productName(" Example Imaging "));
+    }
+
+    @Test
+    void productName_is_xnat_when_the_realm_has_no_display_name() {
+        assertEquals("XNAT", UserApprovalEmailEventListenerProvider.productName(null));
+        assertEquals("XNAT", UserApprovalEmailEventListenerProvider.productName(" "));
+    }
+
+    @Test
     void approvalUrl_builds_launchpad_deep_link() {
         assertEquals("https://scout.example.edu/admin/users?user=u-123",
                 UserApprovalEmailEventListenerProvider.approvalUrl("https://scout.example.edu", "u-123"));

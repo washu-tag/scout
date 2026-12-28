@@ -1,0 +1,42 @@
+// Jars the Dockerfile adds to the Apache Hive metastore image (auxlib/). No sources:
+// copyJars resolves the runtime classpath into build/jars/.
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+def pgjdbcVersion = "42.7.15"
+// AWS JDBC wrapper for opt-in RDS IAM database auth; inert unless the JDBC URL uses it.
+def awsJdbcWrapperVersion = "4.7.0"
+def awsSdkVersion = "2.59.1"
+
+dependencies {
+    implementation(platform("software.amazon.awssdk:bom:${awsSdkVersion}"))
+    implementation("org.postgresql:postgresql:${pgjdbcVersion}")
+    implementation("software.amazon.jdbc:aws-advanced-jdbc-wrapper:${awsJdbcWrapperVersion}")
+    // The SDK modules the image's hadoop-aws (S3A) uses, in place of the 700 MB SDK
+    // bundle. sts also backs web-identity (IRSA) credentials for S3A and the wrapper.
+    implementation("software.amazon.awssdk:s3")
+    implementation("software.amazon.awssdk:s3-transfer-manager")
+    implementation("software.amazon.awssdk:sts")
+    implementation("software.amazon.awssdk:apache-client")
+}
+
+configurations.runtimeClasspath {
+    // S3A builds its own Apache 4 and Netty clients; one sync client keeps the SDK's
+    // default (STS, the wrapper) unambiguous.
+    exclude group: "software.amazon.awssdk", module: "apache5-client"
+    // Hive's lib/ has these, ahead of auxlib/ on the classpath.
+    exclude group: "org.apache.httpcomponents"
+    exclude group: "commons-codec"
+    exclude group: "commons-logging"
+    exclude group: "org.slf4j"
+}
+
+tasks.register('copyJars', Copy) {
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('jars')
+}

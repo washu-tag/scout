@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import sqlglot
 from sqlglot import exp
@@ -46,6 +48,30 @@ def select_aliases(sql: str) -> list[str]:
     ]
 
 
+def helpers(sql: str) -> dict[str, str]:
+    """The helper columns the original SELECT gained, by name."""
+    inner = sqlglot.parse_one(sql, dialect="trino").find(exp.Subquery).this
+    return {
+        e.alias: e.this.sql(dialect="trino")
+        for e in inner.expressions
+        if e.alias.startswith("_ev_")
+    }
+
+
+def helper_named(sql: str, *fragments: str) -> str:
+    """The one helper whose expression holds every fragment."""
+    (name,) = [n for n, e in helpers(sql).items() if all(f in e for f in fragments)]
+    return name
+
+
+def evidence_column(sql: str, name: str) -> str:
+    return next(
+        e
+        for e in sqlglot.parse_one(sql, dialect="trino").expressions
+        if e.alias_or_name == name
+    ).sql(dialect="trino")
+
+
 def test_classifies_each_source_and_pairs_its_veto() -> None:
     plan = build_plan(CANONICAL)
     assert plan is not None
@@ -73,7 +99,8 @@ def test_where_clause_is_untouched() -> None:
     """The filter is literally the same characters, so it cannot select different rows."""
     out, has_evidence = with_evidence(CANONICAL)
     assert has_evidence is True
-    assert out.endswith(CANONICAL[CANONICAL.index("FROM reports_latest") :])
+    tail = CANONICAL[CANONICAL.index("FROM reports_latest") :]
+    assert out.endswith(f"{tail}\n) _ev")
 
 
 def test_dx_text_travels_with_the_code() -> None:
@@ -209,11 +236,8 @@ def test_single_quotes_in_a_pattern_are_escaped() -> None:
     )
     out, has_evidence = with_evidence(sql)
     assert has_evidence is True
-    span = next(
-        e
-        for e in sqlglot.parse_one(out, dialect="trino").expressions
-        if e.alias_or_name == "ev_positive_span"
-    )
+    inner = sqlglot.parse_one(out, dialect="trino").find(exp.Subquery).this
+    span = next(e for e in inner.expressions if e.alias == "_ev_m0")
     assert "(?is)patient's stroke" in [
         n.this for n in span.find_all(exp.Literal) if n.is_string
     ]
@@ -226,7 +250,7 @@ def test_from_inside_a_string_literal_is_not_the_splice_point() -> None:
     )
     out, has_evidence = with_evidence(sql)
     assert has_evidence is True
-    assert out.endswith(sql[sql.index("FROM reports_latest") :])
+    assert out.endswith(f"{sql[sql.index('FROM reports_latest') :]}\n) _ev")
 
 
 def test_highlight_expression_is_valid_trino() -> None:
@@ -315,12 +339,11 @@ def test_diagnosis_axis_is_reused_not_rebuilt_from_its_like_patterns() -> None:
     assert "diagnosis_code_text" in out
     # The whole axis decides the arm, so I27.82 titled "pulmonary embolism"
     # lands in diagnosis_code rather than falling through to NULL.
-    source = next(
-        e
-        for e in sqlglot.parse_one(out, dialect="trino").expressions
-        if e.alias_or_name == "ev_source"
-    ).sql(dialect="trino")
-    assert "LOWER(d.diagnosis_code_text) LIKE '%pulmonary embolism%'" in source
+    assert "_ev_code" in evidence_column(out, "ev_source")
+    assert (
+        "LOWER(d.diagnosis_code_text) LIKE '%pulmonary embolism%'"
+        in helpers(out)["_ev_code"]
+    )
 
 
 DX_ONLY = (
@@ -393,7 +416,6 @@ def test_a_wrapped_subject_is_tested_as_written() -> None:
         "WHERE REGEXP_LIKE(LOWER(report_text), 'pneumonia')"
     )
     out, _ = with_evidence(sql)
-    assert "REGEXP_LIKE(LOWER(report_text), '(?i)pneumonia')" in out
     assert "REGEXP_EXTRACT(LOWER(report_text), '(?i)pneumonia')" in out
     # The highlight reads the raw column, so it needs the folded pattern.
     expression = highlight_hits_expression(sql)
@@ -419,13 +441,15 @@ def test_the_report_text_veto_keeps_its_blank_section_guard() -> None:
     """The query only rules out on report_text when no section parsed, so a
     HISTORY line must not flag a row admitted on its impression."""
     out, _ = with_evidence(CANONICAL)
+    veto = helper_named(out, "REGEXP_EXTRACT(report_text", "no|without")
     arm = next(
         line
-        for line in out.splitlines()
-        if "WHEN (REGEXP_LIKE(report_text," in line and "no|without" in line
+        for line in evidence_column(out, "ev_negative_span").splitlines()
+        if f"THEN {veto}" in line
     )
-    assert "COALESCE(TRIM(report_section_impression), '') = ''" in arm
-    assert "COALESCE(TRIM(report_section_findings), '') = ''" in arm
+    (guard,) = re.findall(r"_ev_g\d+", arm)
+    assert "COALESCE(TRIM(report_section_impression), '') = ''" in helpers(out)[guard]
+    assert "COALESCE(TRIM(report_section_findings), '') = ''" in helpers(out)[guard]
 
 
 def test_highlights_are_not_blank_section_guarded() -> None:
@@ -501,7 +525,7 @@ def test_every_veto_under_one_not_guards_the_positive() -> None:
     arm = next(
         line for line in with_evidence(sql)[0].splitlines() if "THEN 'text'" in line
     )
-    assert arm.count("NOT REGEXP_LIKE") == 2
+    assert arm.count(" IS NULL") == 2
 
 
 def test_two_blank_section_arms_are_ored() -> None:
@@ -514,7 +538,8 @@ def test_two_blank_section_arms_are_ored() -> None:
         " AND REGEXP_LIKE(report_text, '(?is)s'))"
     )
     arm = next(line for line in out.splitlines() if "THEN 'text'" in line)
-    assert "OR COALESCE(TRIM(report_section_findings), '') = ''" in arm
+    (guard,) = re.findall(r"_ev_g\d+", arm)
+    assert "OR COALESCE(TRIM(report_section_findings), '') = ''" in helpers(out)[guard]
 
 
 def test_an_unguarded_arm_drops_the_guard_entirely() -> None:
@@ -552,7 +577,7 @@ def test_a_chain_of_vetoes_all_guard_the_positive() -> None:
         "AND NOT REGEXP_LIKE(report_text, '(?is)v2')"
     )
     arm = next(line for line in out.splitlines() if "THEN 'text'" in line)
-    assert arm.count("NOT REGEXP_LIKE") == 2
+    assert arm.count(" IS NULL") == 2
 
 
 def test_an_is_null_section_guard_is_kept_as_written() -> None:
@@ -565,8 +590,9 @@ def test_an_is_null_section_guard_is_kept_as_written() -> None:
         "AND NOT REGEXP_LIKE(report_text, '(?is)no nodule'))"
     )
     arm = next(line for line in out.splitlines() if "THEN 'text'" in line)
-    assert "report_section_impression IS NULL" in arm
-    assert "TRIM(" not in arm
+    (guard,) = re.findall(r"_ev_g\d+", arm)
+    assert "report_section_impression IS NULL" in helpers(out)[guard]
+    assert "TRIM(" not in out
     # The veto is gated the same way, or a HISTORY line flags a sectioned row.
     veto_arm = next(
         line
@@ -770,3 +796,98 @@ def test_a_veto_anded_onto_a_disjunction_reaches_both_arms() -> None:
     assert plan is not None
     for positive in plan.positives:
         assert [v.pattern for v in plan.veto_for[positive]] == ["(?is)V"]
+
+
+def test_each_pattern_is_tested_once() -> None:
+    """Re-testing a pattern in every arm that reads it nearly doubled the time a
+    text search took to load."""
+    out, _ = with_evidence(CANONICAL)
+    plan = build_plan(CANONICAL)
+    assert plan is not None
+    added = out[: out.index("FROM reports_latest")]
+    assert "REGEXP_LIKE" not in added
+    assert added.count("REGEXP_EXTRACT(") == len(plan.positives) + len(plan.vetoes)
+
+
+def test_report_text_is_read_only_when_its_guard_holds() -> None:
+    """Its arms only count when the sections are blank, and report_text is the
+    longest column to scan."""
+    out, _ = with_evidence(CANONICAL)
+    for fragment in (", '(?is)(?:glioblastoma|gbm)')", "no|without"):
+        helper = helpers(out)[helper_named(out, "REGEXP_EXTRACT(report_text", fragment)]
+        assert helper.startswith("CASE WHEN ")
+        assert "COALESCE(TRIM(report_section_impression), '') = ''" in helper
+    for column in ("report_section_impression", "report_section_findings"):
+        helper = helpers(out)[
+            helper_named(out, f"COALESCE({column}, '')", "no|without")
+        ]
+        assert not helper.startswith("CASE")
+
+
+def test_a_veto_on_a_null_column_does_not_admit() -> None:
+    """NOT REGEXP_LIKE on NULL is NULL, so the query's arm rejects the row; a
+    helper that is merely NULL must not read as "not ruled out"."""
+    sql = (
+        "SELECT primary_report_identifier FROM reports_latest WHERE "
+        "(REGEXP_LIKE(COALESCE(report_section_impression, ''), '(?is)a') "
+        "AND NOT REGEXP_LIKE(report_text, '(?is)no a')) "
+        "OR any_match(diagnoses, d -> d.diagnosis_code LIKE 'I2%')"
+    )
+    out, _ = with_evidence(sql)
+    veto = helper_named(out, "REGEXP_EXTRACT(report_text")
+    arm = next(line for line in out.splitlines() if "THEN 'text'" in line)
+    (present,) = re.findall(rf"\({veto} IS NULL AND (_ev_s\d+)\)", arm)
+    assert helpers(out)[present] == "NOT report_text IS NULL"
+
+
+def test_the_original_columns_pass_through_as_written() -> None:
+    sql = (
+        'SELECT r.primary_report_identifier, r.epic_mrn AS "MRN", modality '
+        "FROM reports_latest r WHERE REGEXP_LIKE(r.report_text, '(?is)stroke')"
+    )
+    out, _ = with_evidence(sql)
+    assert out.startswith(
+        'SELECT _ev.primary_report_identifier, _ev."MRN", _ev.modality'
+    )
+    assert select_aliases(out) == [
+        "primary_report_identifier",
+        "MRN",
+        "modality",
+        *EV_COLUMNS,
+    ]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        "*",
+        "r.*",
+        "CAST(r.message_dt AS DATE)",
+        "r.epic_mrn, r2.epic_mrn",
+        "r.primary_report_identifier AS _ev_m0",
+    ],
+)
+def test_columns_the_outer_select_cannot_name_keep_evidence_inline(
+    columns: str,
+) -> None:
+    sql = (
+        f"SELECT {columns} FROM reports_latest r, reports_latest r2 "
+        "WHERE REGEXP_LIKE(r.report_text, '(?is)stroke')"
+    )
+    out, has_evidence = with_evidence(sql)
+    assert has_evidence is True
+    assert out.endswith(sql[sql.index("FROM reports_latest") :])
+    assert ") _ev" not in out
+    assert "REGEXP_EXTRACT(r.report_text, '(?is)stroke')" in out
+
+
+def test_a_name_like_a_helpers_anywhere_keeps_evidence_inline() -> None:
+    sql = (
+        "WITH r AS (SELECT primary_report_identifier, report_text, 1 AS _ev_m0 "
+        "FROM reports_latest) SELECT primary_report_identifier FROM r "
+        "WHERE REGEXP_LIKE(report_text, '(?is)stroke|nodule') ORDER BY _ev_m0 LIMIT 1"
+    )
+    out, has_evidence = with_evidence(sql)
+    assert has_evidence is True
+    assert ") _ev" not in out
+    assert out.endswith("ORDER BY _ev_m0 LIMIT 1")

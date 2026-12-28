@@ -9,6 +9,12 @@
 # the launchpad's own Users console.
 # Every other chip ships with its owning component as a labelled ConfigMap in
 # that component's namespace — the same schema, discovered by the sidecar.
+{{- $groups := deepCopy .Values.catalog.groups }}
+{{- if $groups.imaging }}
+{{- with .Values.catalog.imaging.title }}{{ $_ := set $groups.imaging "title" (toString .) }}{{ end }}
+{{- with .Values.catalog.imaging.description }}{{ $_ := set $groups.imaging "description" (toString .) }}{{ end }}
+{{- end }}
+{{- $fields := list "title" "description" "icon" "weight" "layout" "maxColumns" "width" "railTitle" "audience" "footerLink" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,37 +26,17 @@ data:
     apiVersion: launchpad.scout.xnat.org/v1alpha1
     kind: Catalog
     groups:
-      - id: core
-        title: Core Services
-        description: Essential tools for data exploration and analysis
-        icon: cube
-        weight: 10
-        layout: cards
-        footerLink:
-          text: New to Scout? Check out our documentation
-          url: {{ .Values.docsUrl | default "https://washu-scout.readthedocs.io/en/latest" | quote }}
-      - id: imaging
-        title: {{ .Values.catalog.imaging.title | default "Imaging" | quote }}
-        description: {{ .Values.catalog.imaging.description | default "Imaging platforms and data retrieval" | quote }}
-        icon: photograph
-        weight: 15
-        layout: cards
-      - id: admin
-        title: Admin Tools
-        description: Infrastructure and user management
-        icon: cog
-        weight: 30
-        layout: tiles
-        width: half
-        audience: admin
-      # The default section: chips that omit `group` land here (the schema
-      # defaults group to "more"). Defined so the documented default path
-      # renders a real section instead of a synthesized one with a
-      # diagnostic. Hidden automatically while it has no chips.
-      - id: more
-        title: More
-        weight: 40
-        layout: cards
+      {{- range $id := concat (list "core" "imaging" "admin" "more") (keys $groups | sortAlpha) | uniq }}
+      {{- with index $groups $id }}
+      - id: {{ toYaml $id }}
+        {{- $group := include "launchpad.withoutNulls" (omit . "id") | fromJson }}
+        {{- range $field := concat $fields (keys $group | sortAlpha) | uniq }}
+        {{- if hasKey $group $field }}
+        {{- dict $field (index $group $field) | toYaml | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- end }}
     chips:
       - id: analytics
         title: Analytics

@@ -177,3 +177,28 @@ vulnerabilities:
     paths: *tar-paths
     expired_at: 2027-01-31
     statement: *tar-statement
+  - id: CVE-2026-97044
+    paths: &lazygit-paths
+      - usr/local/bin/lazygit
+    expired_at: 2027-01-31
+    statement: &lazygit-statement >-
+      Go stdlib in the upstream lazygit release binary. 0.66.3 is built with
+      Go 1.26.10 and 0.68.0, the newest release, with Go 1.27.4; the fixes are
+      in 1.26.12 and 1.27.5. lazygit is a local git TUI with no HTTP server.
+      Remove when Renovate bumps to a release built with a fixed Go.
+  - id: CVE-2026-97047
+    paths: *lazygit-paths
+    expired_at: 2027-01-31
+    statement: *lazygit-statement
+  - id: CVE-2026-97048
+    paths: *lazygit-paths
+    expired_at: 2027-01-31
+    statement: *lazygit-statement
+  - id: CVE-2026-97049
+    paths: *lazygit-paths
+    expired_at: 2027-01-31
+    statement: *lazygit-statement
+  - id: CVE-2026-97053
+    paths: *lazygit-paths
+    expired_at: 2027-01-31
+    statement: *lazygit-statement

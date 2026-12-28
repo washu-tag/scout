@@ -77,6 +77,37 @@ and hyphens, no `scout-` prefix (Scout's own groups), and no repeats.
 {{- end }}
 
 {{/*
+The platform's name, XNAT when productName is empty.
+*/}}
+{{- define "keycloak-config-cli.productName" -}}
+{{- include "keycloak-config-cli.checkedName" (list .Values.productName "productName") | default "XNAT" -}}
+{{- end }}
+
+{{/*
+The name users see: the site's, or the platform's when siteName is empty.
+*/}}
+{{- define "keycloak-config-cli.siteName" -}}
+{{- include "keycloak-config-cli.checkedName" (list .Values.siteName "siteName") | default (include "keycloak-config-cli.productName" .) -}}
+{{- end }}
+
+{{/*
+legacyXnatGroups as a JSON list, after checking that each names scout-admin, scout-user
+or a group in siteGroups.
+*/}}
+{{- define "keycloak-config-cli.legacyXnatGroups" -}}
+{{- $known := list "scout-admin" "scout-user" -}}
+{{- range $group := include "keycloak-config-cli.siteGroups" . | fromJsonArray -}}
+{{- $known = append $known $group.name -}}
+{{- end -}}
+{{- range $name := .Values.legacyXnatGroups -}}
+{{- if not (has ($name | toString) $known) -}}
+{{- fail (printf "legacyXnatGroups: %q is not scout-admin, scout-user or a group in siteGroups" ($name | toString)) -}}
+{{- end -}}
+{{- end -}}
+{{- .Values.legacyXnatGroups | default list | toJson -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "keycloak-config-cli.chart" -}}
@@ -101,4 +132,17 @@ Selector labels
 {{- define "keycloak-config-cli.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "keycloak-config-cli.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
+A name people see, trimmed: empty, or ASCII letters, digits, spaces and . , - ( ) only,
+starting with a letter or digit, at most 64 characters, as scout_common checks it.
+Called with (list <value> "<key>").
+*/}}
+{{- define "keycloak-config-cli.checkedName" -}}
+{{- $name := index . 0 | default "" | toString | trim -}}
+{{- if and $name (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}$" $name)) -}}
+{{- fail (printf "%s may hold only ASCII letters, digits, spaces and . , - ( ), must start with a letter or digit, and may be at most 64 characters" (index . 1)) -}}
+{{- end -}}
+{{- $name -}}
 {{- end }}

@@ -29,6 +29,45 @@
       '{{ xnat_role_reconciler_dry_run }}'.
     quiet: true
 
+- name: Require a boolean for xnat_role_reconciler_account_sync
+  ansible.builtin.assert:
+    that: >-
+      xnat_role_reconciler_account_sync is boolean
+      or (xnat_role_reconciler_account_sync | string | lower) in ['true', 'false', 'yes', 'no']
+    fail_msg: >-
+      xnat_role_reconciler_account_sync must be true or false, not
+      '{{ xnat_role_reconciler_account_sync }}'.
+    quiet: true
+
+- name: Require a boolean for xnat_role_reconciler_account_sync_dry_run
+  ansible.builtin.assert:
+    that: >-
+      xnat_role_reconciler_account_sync_dry_run is boolean
+      or (xnat_role_reconciler_account_sync_dry_run | string | lower) in ['true', 'false', 'yes', 'no']
+    fail_msg: >-
+      xnat_role_reconciler_account_sync_dry_run must be true or false, not
+      '{{ xnat_role_reconciler_account_sync_dry_run }}'.
+    quiet: true
+
+# The reconciler derives each XNAT login from the Keycloak username the way the
+# openid plugin does with this pattern (ADR 0049, assumption 4).
+- name: Require the openid plugin's username pattern for account sync
+  ansible.builtin.assert:
+    that: >-
+      _keycloak_providers | length == 1
+      and _keycloak_providers[0].properties['openid.keycloak.usernamePattern'] | default('') == '[preferred_username]'
+    fail_msg: >-
+      xnat_role_reconciler_account_sync needs exactly one Keycloak provider in
+      xnat_plugins_all, with openid.keycloak.usernamePattern set to
+      [preferred_username]; found {{ _keycloak_providers | length }} provider(s).
+    quiet: true
+  vars:
+    _keycloak_providers: >-
+      {{ xnat_plugins_all | map(attribute='config', default=[]) | flatten
+         | selectattr('mechanism', 'defined') | selectattr('mechanism', 'eq', 'authplugins')
+         | selectattr('entry', 'defined') | selectattr('entry', 'eq', 'keycloak') | list }}
+  when: xnat_role_reconciler_account_sync | bool
+
 # The account repair sets the password of this login, so it must not be the
 # account the xnat role signs in with.
 - name: Refuse admin as the reconciler's XNAT login
@@ -50,4 +89,7 @@
     release_values:
       mappings: '{{ xnat_role_reconciler_mappings }}'
       dryRun: '{{ xnat_role_reconciler_dry_run | bool }}'
+      accountSync:
+        enabled: '{{ xnat_role_reconciler_account_sync | bool }}'
+        dryRun: '{{ xnat_role_reconciler_account_sync_dry_run | bool }}'
   changed_when: false

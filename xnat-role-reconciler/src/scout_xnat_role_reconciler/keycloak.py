@@ -3,7 +3,9 @@
 A refused token counts as a Keycloak outage: the cause is a rotated or missing
 credential, or a lost `view-users` grant, and no mapping can be checked
 without it. Member answers carry profile fields; only `id`, `username` and
-`enabled` are kept, and no body reaches a log line or an exception.
+`enabled` are kept, with a keyed digest of the names and email for account
+sync. `user(names=True)` returns names and email for one
+create call, and nothing keeps them. No body reaches a log line or an exception.
 """
 
 from collections.abc import Iterator
@@ -11,13 +13,23 @@ from pathlib import Path
 
 import httpx2 as httpx
 
+from .account_rules import profile_digest
 from .errors import BadResponse, Unavailable
-from .httpio import Clock, Observe, checked, decoded, no_observe, segment, send
-from .model import LiveUser
+from .httpio import (
+    Clock,
+    Observe,
+    checked,
+    decoded,
+    no_observe,
+    segment,
+    send,
+)
+from .model import KcMember, LiveUser
 from .tuning import Tuning
 
 SERVICE = "keycloak"
 AUTH_STATUSES = (401, 403)
+PROFILE_FIELDS = {"first_name": "firstName", "last_name": "lastName", "email": "email"}
 
 
 class Keycloak:
@@ -135,17 +147,27 @@ class Keycloak:
         )
         return {_text(g, "path", "groups"): _text(g, "id", "groups") for g in groups}
 
-    def members(self, group_id: str) -> dict[str, bool]:
-        path = f"/groups/{segment(group_id)}/members"
+    def _member_pages(self, group_id: str) -> Iterator[tuple[str, bool, dict]]:
+        """Each member's username, enabled flag and row."""
         rows = self._pages(
             "members",
-            path,
+            f"/groups/{segment(group_id)}/members",
             self._tuning.member_page_size,
             {"briefRepresentation": "true"},
         )
+        for r in rows:
+            yield _text(r, "username", "members"), _flag(r, "enabled", "members"), r
+
+    def members(self, group_id: str) -> dict[str, bool]:
+        return {user: enabled for user, enabled, _ in self._member_pages(group_id)}
+
+    def member_rows(self, group_id: str) -> dict[str, KcMember]:
         return {
-            _text(r, "username", "members"): _flag(r, "enabled", "members")
-            for r in rows
+            user: KcMember(
+                enabled,
+                *profile_digest(*(row.get(k) for k in PROFILE_FIELDS.values())),
+            )
+            for user, enabled, row in self._member_pages(group_id)
         }
 
     def _find(self, username: str) -> dict | None:
@@ -167,7 +189,8 @@ class Keycloak:
         found = self._find(username)
         return None if found is None else found["enabled"]
 
-    def user(self, username: str) -> LiveUser | None:
+    def user(self, username: str, names: bool = False) -> LiveUser | None:
+        """`names` adds the names and email."""
         found = self._find(username)
         if found is None:
             return None
@@ -179,7 +202,16 @@ class Keycloak:
             {"briefRepresentation": "true"},
         )
         paths = frozenset(_text(g, "path", "user_groups") for g in groups)
-        return LiveUser(enabled=found["enabled"], paths=paths)
+        profile = (
+            {name: _plain(found.get(key)) for name, key in PROFILE_FIELDS.items()}
+            if names
+            else {}
+        )
+        return LiveUser(found["enabled"], paths, **profile)
+
+
+def _plain(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def _flag(item: dict, key: str, call: str) -> bool:

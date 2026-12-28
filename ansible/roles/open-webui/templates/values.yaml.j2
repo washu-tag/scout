@@ -1,8 +1,9 @@
 nameOverride: ''
 namespaceOverride: ''
 podAnnotations:
-  # Rolls the pod when the launchpad frame-location script changes (subPath mount).
+  # Roll the pod when a file mounted by subPath changes.
   checksum/frame-location: '{{ frame_location_checksum }}'
+  checksum/custom-css: '{{ lookup('ansible.builtin.file', 'custom.css') | hash('sha256') }}'
 
 readinessProbe:
   httpGet:
@@ -157,8 +158,15 @@ extraResources:
                     port:
                       name: http
 {% endfor %}
-  # loader.js is the launchpad frame-location script at a fixed URL with no
-  # Cache-Control, so browsers would keep running an old copy for days.
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: open-webui-custom-css
+      namespace: {{ chatbot_namespace }}
+    data:
+      custom.css: {{ lookup('ansible.builtin.file', 'custom.css') | to_json }}
+  # loader.js (the launchpad frame-location script) and custom.css are at fixed
+  # URLs with no Cache-Control, so browsers would keep an old copy for days.
   - apiVersion: traefik.io/v1alpha1
     kind: Middleware
     metadata:
@@ -184,13 +192,15 @@ extraResources:
         - host: chat.{{ server_hostname }}
           http:
             paths:
-              - path: /static/loader.js
+{% for path in ['/static/loader.js', '/static/custom.css'] %}
+              - path: {{ path }}
                 pathType: Exact
                 backend:
                   service:
                     name: {{ open_webui_helm_release_name }}
                     port:
                       name: http
+{% endfor %}
 
 persistence:
   enabled: true
@@ -335,13 +345,13 @@ extraEnvVars:
   - name: WEBUI_AUTH_SIGNOUT_REDIRECT_URL
     value: '{{ oauth2_proxy_signout_url }}'
 
-  # Cap OWUI's session JWT to the Keycloak SSO lifetime.
-  - name: JWT_EXPIRES_IN
+  # Cap chat's browser session to the Keycloak SSO lifetime.
+  - name: BROWSER_SESSION_MAX_AGE
     value: '{{ keycloak_token_lifespan }}s'
 
   # ------------------------------------------------------------------
   # Seeded once at first launch (PersistentConfig); not expected to change.
-  # Tool servers, RAG template, DEFAULT_MODELS, and TASK_MODEL — which DO
+  # Tool servers, RAG template, DEFAULT_MODELS, and SYSTEM_MODEL — which DO
   # change with inventory — are pushed declaratively by the open-webui-
   # bootstrap Helm chart (see helm/open-webui-bootstrap/ and configure_admin.yaml)
   # rather than via env-var seed, so changes auto-propagate on every deploy.
@@ -387,9 +397,6 @@ extraEnvVars:
     value: 'http://prometheus-server.{{ prometheus_namespace }}:9090/api/v1/otlp/v1/metrics'
   - name: OTEL_SERVICE_NAME
     value: 'open-webui'
-  # gRPC's bundled roots still trust the compromised eMudhra chain (0.13.0); use the system store.
-  - name: GRPC_DEFAULT_SSL_ROOTS_FILE_PATH
-    value: /etc/ssl/certs/ca-certificates.crt
   - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
     value: '{{ open_webui_max_tool_call_iterations }}'
 {% if open_webui_https_proxy %}
@@ -410,6 +417,9 @@ volumes:
   - name: frame-location
     configMap:
       name: open-webui-frame-location
+  - name: custom-css
+    configMap:
+      name: open-webui-custom-css
 {% if open_webui_trust_traefik_ca | bool %}
   - name: trusted-ca
     secret:
@@ -421,10 +431,14 @@ volumes:
 
 volumeMounts:
   container:
-    # Open WebUI copies build/static/loader.js into the static files it serves.
+    # Open WebUI copies build/static/ into the static files it serves.
     - name: frame-location
       mountPath: /app/build/static/loader.js
       subPath: loader.js
+      readOnly: true
+    - name: custom-css
+      mountPath: /app/build/static/custom.css
+      subPath: custom.css
       readOnly: true
 {% if open_webui_trust_traefik_ca | bool %}
     - name: trusted-ca

@@ -1,0 +1,90 @@
+---
+# Each xnat_notice_senders entry gets a Keycloak client that can only send
+# launchpad notices (ADR 0037, ADR 0043), the Secret holding its credential, the
+# fragment reconciler's grant to read that Secret, and a sender registration.
+# XNAT gets the credential from values.yaml.j2. Looped by index so no result
+# carries a client_secret.
+
+- name: Create the notice senders' client Secrets
+  no_log: true
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: '{{ xnat_notice_senders[item].client_id }}-keycloak'
+        namespace: '{{ xnat_namespace }}'
+      type: Opaque
+      stringData:
+        client-secret: '{{ xnat_notice_senders[item].client_secret }}'
+  loop: '{{ range(xnat_notice_senders | length) | list }}'
+
+- name: Publish the notice senders' Keycloak clients and registrations
+  vars:
+    _sender: '{{ xnat_notice_senders[item] }}'
+    _name: '{{ _sender.client_id }}'
+    _fragment:
+      apiVersion: keycloak.scout.xnat.org/v1alpha1
+      kind: KeycloakFragment
+      clients:
+        - clientId: '{{ _name }}'
+          displayName: '{{ _sender.display_name }} notices'
+          description: Sends launchpad notices from an XNAT plugin
+          appUrl: 'https://xnat.{{ server_hostname }}'
+          redirectUris: ['https://xnat.{{ server_hostname }}/']
+          secretRef: { name: '{{ _name }}-keycloak' }
+          sendNotifications: true
+    _registration:
+      apiVersion: launchpad.scout.xnat.org/v1alpha1
+      kind: NotificationSender
+      displayName: '{{ _sender.display_name }}'
+      clientId: '{{ _name }}'
+      link:
+        subdomain: "{{ _sender.subdomain | default('xnat') }}"
+        pathPrefixes: "{{ _sender.path_prefixes | default(['/']) }}"
+      categories: '{{ _sender.categories }}'
+  kubernetes.core.k8s:
+    state: present
+    namespace: '{{ xnat_namespace }}'
+    definition:
+      - apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: '{{ _name }}-keycloak'
+          labels:
+            keycloak.scout.xnat.org/fragment: 'true'
+        data:
+          fragment.yaml: '{{ _fragment | to_nice_yaml(indent=2) }}'
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata:
+          name: '{{ _name }}-keycloak-secret-reader'
+        rules:
+          - apiGroups: ['']
+            resources: [secrets]
+            verbs: [get]
+            resourceNames: ['{{ _name }}-keycloak']
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        metadata:
+          name: '{{ _name }}-keycloak-secret-reader'
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: Role
+          name: '{{ _name }}-keycloak-secret-reader'
+        subjects:
+          - kind: ServiceAccount
+            name: scout-keycloak-fragment-reconciler
+            namespace: '{{ keycloak_fragment_reconciler_namespace | default(keycloak_namespace) }}'
+      - apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: '{{ _name }}-notices'
+          labels:
+            launchpad.scout.xnat.org/notifications: 'true'
+        data:
+          sender.yaml: '{{ _registration | to_nice_yaml(indent=2) }}'
+  loop: '{{ range(xnat_notice_senders | length) | list }}'
+  loop_control:
+    label: '{{ xnat_notice_senders[item].client_id }}'

@@ -1,8 +1,14 @@
 # ADR 0011: Deployment Portability via Layered Architecture and Service-Mode Configuration
 
 **Date**: 2026-01  
-**Status**: Accepted  
+**Status**: Accepted (Decision 2 superseded by [ADR 0035](0035-deploy-base-service-mode.md), [ADR 0036](0036-managed-data-services-aws-mode.md) and [ADR 0050](0050-managed-valkey-aws-mode.md))  
 **Decision Owner**: TAG Team
+
+**Superseded in part by ADRs 0035, 0036 and 0050.** Nothing uses Decision 2's per-service mode variables
+(`postgres_mode`, `object_storage_mode`, `redis_mode`). A single `service_mode` (`aws` | `on-prem`)
+selects how each platform service is provided instead: storage and the ingress/auth edge in ADR 0035,
+PostgreSQL in ADR 0036, and Valkey in ADR 0050. The Service Mode Reference tables and their `external_*`
+interface variables describe the superseded design. Decision 1's layered model still stands.
 
 ## Context
 

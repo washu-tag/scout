@@ -8,6 +8,7 @@ export interface ShellSection {
   icon: string;
   audience: Audience;
   railMenu?: string;
+  railTitle?: string;
   chips: RenderChip[];
   // Sections whose chips the rail lists in this one's menu, ahead of its own.
   nested?: ShellSection[];
@@ -37,7 +38,7 @@ export function shellSections(model: RenderModel): ShellSection[] {
       return true;
     });
     if (chips.length > 0) {
-      const { id, title, icon, audience, railMenu, footerLink: footer } = group;
+      const { id, title, icon, audience, railMenu, railTitle, footerLink: footer } = group;
       const link = footer?.chip.kind === 'service' ? footer.chip : undefined;
       sections.push({
         id,
@@ -45,6 +46,7 @@ export function shellSections(model: RenderModel): ShellSection[] {
         icon,
         audience,
         railMenu,
+        ...(railTitle ? { railTitle } : {}),
         chips,
         ...(link ? { link } : {}),
         ...(footer ? { footer } : {}),
@@ -57,7 +59,7 @@ export function shellSections(model: RenderModel): ShellSection[] {
 // The rail lists Core Services' chips first, wherever group weights put that group on
 // the page, then the other sections in page order, admin-only ones last. A section
 // whose railMenu names another listed section goes in that section's menu instead,
-// one level deep.
+// one level deep, unless that section lists its chips under a railTitle.
 const RAIL_GROUP = 'core';
 
 export function railSections(sections: ShellSection[]): {
@@ -69,7 +71,12 @@ export function railSections(sections: ShellSection[]): {
   const byId = new Map(sections.map((section) => [section.id, section]));
   const hostOf = (section: ShellSection) => {
     const host = section.railMenu ? byId.get(section.railMenu) : undefined;
-    return section !== pinned && host && host !== section && host !== pinned && !host.railMenu
+    return section !== pinned &&
+      host &&
+      host !== section &&
+      host !== pinned &&
+      !host.railMenu &&
+      !host.railTitle
       ? host
       : undefined;
   };
@@ -84,6 +91,21 @@ export function railSections(sections: ShellSection[]): {
     rest: others.filter((section) => section.audience !== 'admin'),
     admin: others.filter((section) => section.audience === 'admin'),
   };
+}
+
+// The rail's blocks for a run of sections: a section with a railTitle lists its chips
+// under that title in a block of its own; consecutive others share a block of entries.
+export type RailBlock = { listed: ShellSection } | { entries: ShellSection[] };
+
+export function railBlocks(sections: ShellSection[]): RailBlock[] {
+  const blocks: RailBlock[] = [];
+  for (const section of sections) {
+    const last = blocks[blocks.length - 1];
+    if (section.railTitle) blocks.push({ listed: section });
+    else if (last && 'entries' in last) last.entries.push(section);
+    else blocks.push({ entries: [section] });
+  }
+  return blocks;
 }
 
 // Every chip the shell can open, heading links included.

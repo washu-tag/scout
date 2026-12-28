@@ -18,7 +18,7 @@ data:
     <configuration>
       <property>
         <name>fs.s3a.aws.credentials.provider</name>
-        <value>com.amazonaws.auth.WebIdentityTokenCredentialsProvider</value>
+        <value>software.amazon.awssdk.auth.credentials.WebIdentityTokenFileCredentialsProvider</value>
       </property>
       <property>
         <name>fs.s3a.endpoint.region</name>

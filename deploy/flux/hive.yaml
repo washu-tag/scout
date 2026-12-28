@@ -33,7 +33,8 @@ spec:
   path: ./base/hive/metastore
   prune: true
   wait: true
-  timeout: 10m
+  # The write release may wait 12m for a schema upgrade; the readonly one starts after it.
+  timeout: 15m
   sourceRef:
     kind: OCIRepository
     name: scout-config

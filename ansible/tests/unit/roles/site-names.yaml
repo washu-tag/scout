@@ -1,0 +1,57 @@
+---
+# scout_common's scout_product_name and scout_site_name are product_name and scout_env
+# trimmed, with XNAT for an empty product_name, and the deploy stops on a name outside
+# the rule. Each case runs site-names-case.yaml with the names as extra-vars, which
+# outrank every other source of them.
+- name: Check names passed as extra-vars
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    rule: may hold only ASCII letters
+  tasks:
+    - name: Run each case
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - -i
+          - localhost,
+          - '{{ playbook_dir }}/site-names-case.yaml'
+          - -e
+          - '{{ case.names | combine(case.expected | default({})) | to_json }}'
+      args:
+        chdir: '{{ playbook_dir }}/../../..'
+      register: runs
+      changed_when: false
+      failed_when: false
+      loop:
+        - names: {}
+          expected: { expected_product_name: XNAT, expected_site_name: '' }
+        - names: { product_name: Example Imaging, scout_env: Site (Synthetic) }
+          expected: { expected_product_name: Example Imaging, expected_site_name: Site (Synthetic) }
+        - names: { product_name: ' Example Imaging ', scout_env: ' Site (Synthetic) ' }
+          expected: { expected_product_name: Example Imaging, expected_site_name: Site (Synthetic) }
+        - names: { product_name: '  ', scout_env: '  ' }
+          expected: { expected_product_name: XNAT, expected_site_name: '' }
+        - names: { product_name: "\vExample Imaging\t", scout_env: "\vSite (Synthetic)\v" }
+          expected: { expected_product_name: Example Imaging, expected_site_name: Site (Synthetic) }
+        - names: { product_name: "Dr. Smith's Lab" }
+        - names: { scout_env: "Dr. Smith's Lab" }
+        - names: { product_name: '$(KEYCLOAK_CLIENT_SECRET)' }
+        - names: { product_name: "Example\vImaging" }
+        - names: { product_name: '{{ "A" * 65 }}' }
+      loop_control:
+        loop_var: case
+        label: '{{ case.names }}'
+
+    - name: Require each case to pass or to stop on the rule
+      ansible.builtin.assert:
+        quiet: true
+        that: >-
+          (run.rc == 0) if run.case.expected is defined
+          else (run.rc != 0 and rule in run.stdout)
+        fail_msg: '{{ run.case.names }}: {{ run.stdout_lines | select("search", "FAILED|ERROR") | list }}'
+      loop: '{{ runs.results }}'
+      loop_control:
+        loop_var: run
+        label: '{{ run.case.names }}'

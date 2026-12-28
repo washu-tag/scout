@@ -5,6 +5,7 @@
 // default). The backend reads identity from the oauth2-proxy headers
 // Traefik injects at the ingress, so no bearer plumbing is needed here.
 
+import { productName } from '../productName';
 import { ISO_DATEISH, toNumber, toTimestamp } from '../values';
 
 export class ApiError extends Error {
@@ -30,7 +31,7 @@ export function friendlyError(err: unknown, subject: string): string {
     case 404:
       return `${subject ? subject[0].toUpperCase() + subject.slice(1) : 'It'} couldn't be found.`;
     default:
-      return `Something went wrong loading ${subject}. Try again in a moment; if it keeps happening, let the Scout team know.`;
+      return `Something went wrong loading ${subject}. Try again in a moment; if it keeps happening, let the ${productName()} team know.`;
   }
 }
 
@@ -68,6 +69,7 @@ export interface SearchMeta {
   owner_sub: string;
   created_at: string;
   executed_sql: string;
+  ordered: boolean;
   match_terms: string[];
   match_diagnoses: string[];
   sql_explanation: string;
@@ -80,6 +82,7 @@ export function listSearches(): Promise<SearchMeta[]> {
 
 export interface AppConfig {
   chatOrigin: string;
+  productName: string;
 }
 
 export function getConfig(): Promise<AppConfig> {
@@ -102,10 +105,12 @@ export function getSearch(searchId: string): Promise<SearchMeta> {
 export interface QueryProgress {
   state?: string;
   queued?: boolean;
+  scheduled?: boolean;
+  totalSplits?: number;
+  completedSplits?: number;
   processedRows?: number;
   processedBytes?: number;
-  // Absent until Trino has scheduled the query.
-  progressPercentage?: number;
+  fetchedRows?: number;
   // Set once the query has returned, so these are the final totals.
   done?: boolean;
 }

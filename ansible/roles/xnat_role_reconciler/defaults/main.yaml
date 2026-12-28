@@ -15,6 +15,12 @@ xnat_role_reconciler_mappings:
 # planned removals, then set false again.
 xnat_role_reconciler_dry_run: false
 
+# Account sync (ADR 0049): create, disable and enable XNAT accounts to follow
+# Keycloak approval. Run account sync's own dry-run first, review the planned
+# account changes, then set it false.
+xnat_role_reconciler_account_sync: false
+xnat_role_reconciler_account_sync_dry_run: false
+
 # Helm
 xnat_role_reconciler_helm_chart_ref: '{{ scout_repo_dir }}/helm/xnat-role-reconciler'
 
@@ -35,4 +41,4 @@ xnat_role_reconciler_resources_default:
     cpu: 10m
     memory: 64Mi
   limits:
-    memory: 256Mi
+    memory: 384Mi

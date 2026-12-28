@@ -394,7 +394,6 @@ def test_version_pins_only_repackage_charts_that_read_them():
     assert {name for name, changed in flags.items() if changed} == {
         name + "-chart"
         for name in (
-            "hive-metastore",
             "keycloak-config-cli",
             "scout-opa",
             "temporal-bootstrap",

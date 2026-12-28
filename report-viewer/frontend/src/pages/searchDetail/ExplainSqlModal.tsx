@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { HLJSApi } from 'highlight.js';
 import sqlLang from 'highlight.js/lib/languages/sql';
 import { createLowlight } from 'lowlight';
@@ -57,11 +57,24 @@ function renderHighlight(nodes: HighlightNode[]): ReactNode[] {
   });
 }
 
+const NOTE_STYLE: CSSProperties = {
+  margin: '0 0 1rem',
+  padding: '0.5rem 0.7rem',
+  background: 'var(--rv-accent-soft)',
+  borderLeft: '3px solid var(--rv-accent)',
+  borderRadius: 3,
+  color: 'var(--rv-fg)',
+  fontSize: '0.78rem',
+  lineHeight: 1.45,
+};
+
 export function ExplainSqlModal(props: {
   explanation: string;
   sql: string;
   executedSql?: string;
   rows: Record<string, unknown>[];
+  /** Set when the search was cut off at the row cap and sets no order. */
+  keptRows?: number;
   onFilter?: (patch: Partial<FilterState>) => void;
   onClose: () => void;
 }) {
@@ -98,19 +111,19 @@ export function ExplainSqlModal(props: {
             No plain-language explanation was attached to this search.
           </p>
         )}
+        {props.keptRows !== undefined && (
+          <p style={NOTE_STYLE}>
+            <strong>
+              Only {props.keptRows.toLocaleString()} of the matching reports are shown.
+            </strong>{' '}
+            Your search matches more than {props.keptRows.toLocaleString()} reports, and because
+            results are not sorted, repeating the search may show a different{' '}
+            {props.keptRows.toLocaleString()}. Refine your search to ensure complete and consistent
+            results.
+          </p>
+        )}
         {matchesText && (
-          <p
-            style={{
-              margin: '0 0 1rem',
-              padding: '0.5rem 0.7rem',
-              background: 'var(--rv-accent-soft)',
-              borderLeft: '3px solid var(--rv-accent)',
-              borderRadius: 3,
-              color: 'var(--rv-fg)',
-              fontSize: '0.78rem',
-              lineHeight: 1.45,
-            }}
-          >
+          <p style={NOTE_STYLE}>
             <strong>Text matching is approximate.</strong> Reports were picked by matching words in
             the report text, so unusual phrasing can be missed and a mention meant to be ruled out
             can slip through. A language model writes these patterns, so be specific about what you

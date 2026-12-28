@@ -65,7 +65,7 @@ def create_app() -> FastAPI:
 
     # The /rows payload is a whole cohort (up to tens of thousands of lean
     # rows); tabular JSON compresses ~5-10x, so gzip it for the SPA fetch.
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
     @app.get("/healthz", tags=["meta"])
     def healthz() -> dict[str, str]:

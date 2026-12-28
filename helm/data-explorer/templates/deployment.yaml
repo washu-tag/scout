@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "data-explorer.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # Find's searches and each session's token refresh live in the pod's memory: one replica,
+  # Recreate, one uvicorn process.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "data-explorer.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "data-explorer.selector" . | nindent 8 }}
+      annotations:
+        checksum/fragment: {{ include (print $.Template.BasePath "/keycloak.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      volumes:
+        # Downloads wait here when the browser takes them more slowly than XNAT sends them.
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpSizeLimit }}
+        {{- with .Values.trustedCa.secretName }}
+        - name: trusted-ca
+          secret: {secretName: {{ . }}}
+        {{- end }}
+      containers:
+        - name: data-explorer
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - {name: http, containerPort: 8001}
+          env:
+            - {name: DATA_EXPLORER_OIDC_ISSUER, value: {{ include "data-explorer.issuer" . | quote }}}
+            - {name: DATA_EXPLORER_JWKS_URL, value: {{ .Values.settings.jwksUrl | default (printf "%s/protocol/openid-connect/certs" (include "data-explorer.issuer" .)) | quote }}}
+            - {name: DATA_EXPLORER_CLIENT_ID, value: {{ .Values.client.id | quote }}}
+            - {name: DATA_EXPLORER_APP_URL, value: {{ printf "https://%s" (include "data-explorer.host" .) | quote }}}
+            - {name: DATA_EXPLORER_XNAT_URL, value: {{ .Values.settings.xnatUrl | default (printf "https://xnat.%s" .Values.domain) | quote }}}
+            - {name: DATA_EXPLORER_XNAT_API_URL, value: {{ .Values.settings.xnatApiUrl | quote }}}
+            - {name: DATA_EXPLORER_MAX_JSON_BYTES, value: {{ .Values.maxJsonBytes | int64 | quote }}}
+            - {name: DATA_EXPLORER_FRAME_ANCESTORS, value: {{ printf "https://%s" .Values.domain | quote }}}
+            - {name: DATA_EXPLORER_LAUNCHPAD_URL, value: {{ printf "https://%s" .Values.domain | quote }}}
+            {{- if not .Values.downloads.show }}
+            - {name: DATA_EXPLORER_SHOW_DOWNLOADS, value: "false"}
+            {{- end }}
+            {{- if .Values.inactiveProjects.mergeSubjectsByLabel }}
+            - {name: DATA_EXPLORER_MERGE_INACTIVE_SUBJECTS, value: "true"}
+            {{- end }}
+            {{- if .Values.llm.url }}
+            - {name: DATA_EXPLORER_LLM_URL, value: {{ .Values.llm.url | quote }}}
+            - {name: DATA_EXPLORER_LLM_MODEL, value: {{ required "llm.model is required with llm.url" .Values.llm.model | quote }}}
+            - {name: DATA_EXPLORER_LLM_API, value: {{ .Values.llm.api | quote }}}
+            {{- if .Values.llm.apiKeySecret.name }}
+            - name: DATA_EXPLORER_LLM_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.llm.apiKeySecret.name }}, key: {{ required "llm.apiKeySecret.key is required" .Values.llm.apiKeySecret.key }}}}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.notifications.enabled }}
+            - {name: DATA_EXPLORER_NOTIFICATIONS_URL, value: {{ .Values.notifications.launchpadUrl | quote }}}
+            {{- end }}
+            - name: DATA_EXPLORER_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ required "database.secretName is required" .Values.database.secretName }}, key: {{ .Values.database.secretKey }}}}
+            - name: DATA_EXPLORER_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.client.secretName }}, key: client-secret}}
+            - name: DATA_EXPLORER_SESSION_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Release.Name }}-session, key: session-secret}}
+            {{- if .Values.trustedCa.secretName }}
+            - {name: SSL_CERT_FILE, value: {{ printf "/etc/pki/trust/%s" .Values.trustedCa.key | quote }}}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.trustedCa.secretName }}
+            - {name: trusted-ca, mountPath: /etc/pki/trust, readOnly: true}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "data-explorer.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "data-explorer.selector" . | nindent 4 }}
+  ports:
+    - {name: http, port: 8001, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "data-explorer.labels" . | nindent 4 }}
+    launchpad.scout.xnat.org/deep-link: "true"
+  {{- with .Values.edge.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.edge.ingressClassName }}
+  rules:
+    - host: {{ include "data-explorer.host" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: {{ .Release.Name }}, port: {number: 8001}}

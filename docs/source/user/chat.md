@@ -79,7 +79,7 @@ Click a column header to sort. Under each header is a one-line summary of that c
 
 - **Explain Search** shows what the search matched, which table it read, and the SQL.
 - **Download CSV** exports your current filters, sort order, and visible columns, not the whole original search. If the Matched on column is visible, the export includes the matched phrases, negated phrases, and diagnosis codes.
-- **Give the table more room** with the four-arrow icon at the right end of the toolbar. Click it again to shrink back.
+- **Give the table more room** with the four-arrow icon at the right end of the toolbar, which fills the chat area with the viewer. Click it again to go back.
 
 Any column the AI adds to its SQL appears in the table, the **Columns** list, and the CSV. Report text columns are left out of the table; open a report to read it. Dates show as `YYYY-MM-DD HH:MM` in UTC; ask for the date alone if you don't need the time.
 
@@ -216,8 +216,8 @@ The AI understands the Scout [data schema](../reference/dataschema.md). Referenc
 Scout Chat maintains conversation context:
 
 ```
-User: How many patients have "pulmonary embolism" in the impression?
-Chat: There are 1,234 unique patients with pulmonary embolism mentioned.
+User: How many patients have "pulmonary embolism" in the impression since 2020?
+Chat: There are 1,234 unique patients with pulmonary embolism mentioned since 2020.
 
 User: What's the age distribution?
 Chat: [Shows breakdown by age group]
@@ -227,6 +227,8 @@ Chat: [Opens a new search in the viewer, narrowed to CTA studies]
 ```
 
 ### Specify Date Ranges
+
+Report lists and report text searches run faster over a date range. If you don't give one, chat asks which range to search and uses your answer for the rest of the conversation. All years works too, but can take several minutes. Searches for an uploaded list, named patients, or named reports don't need a range.
 
 ```
 How many reports from January 2024 to December 2024?

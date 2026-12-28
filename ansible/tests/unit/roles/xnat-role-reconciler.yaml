@@ -45,17 +45,35 @@
       loop_control:
         label: '{{ item.file }}'
 
-    - name: Require twelve alerts with unique uids and titles
+    - name: Require the alerts with unique uids and titles
       ansible.builtin.assert:
         quiet: true
         that:
-          - _alerts | length == 12
-          - _uids | unique | length == 12
-          - _titles | unique | length == 12
+          - _alerts | length == 17
+          - _uids | unique | length == 17
+          - _titles | unique | length == 17
       vars:
         _rules: "{{ _alerts | map(attribute='on') | map(attribute='groups') | map('first') | map(attribute='rules') | map('first') | list }}"
         _uids: "{{ _rules | map(attribute='uid') | list }}"
         _titles: "{{ _rules | map(attribute='title') | list }}"
+
+    - name: Require account sync's five alerts, quiet without data
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _account_sync_alerts | length == 5
+          - _account_sync_alerts | map(attribute='on.groups.0.rules.0.noDataState') | unique == ['OK']
+      vars:
+        _account_sync_alerts: >-
+          {{ _alerts | selectattr('file', 'search',
+             '-(blocked-user|approval-group|account-change-failing|disable-delayed|account-dry-run-planned)-alert') | list }}
+
+    - name: Require the role's memory limit to equal the chart's
+      ansible.builtin.assert:
+        quiet: true
+        that: >-
+          xnat_role_reconciler_resources_default
+          == (lookup('file', _chart ~ '/values.yaml') | from_yaml).resources
 
     - name: Require the login to be URL-encoded in the account request paths
       ansible.builtin.assert:
@@ -119,6 +137,51 @@
         - { name: an empty dry-run, ok: false, dry_run: '' }
         - { name: the login admin, ok: false, username: admin }
         - { name: the login Admin with spaces, ok: false, username: ' Admin ' }
+        - { name: account sync on, ok: true, account_sync: true, account_sync_dry_run: 'yes' }
+        - { name: account sync off without a Keycloak provider, ok: true, plugins: [] }
+        - name: a mistyped account sync
+          ok: false
+          account_sync: ture
+          message: xnat_role_reconciler_account_sync must be true or false
+        - name: a mistyped account sync dry-run
+          ok: false
+          account_sync_dry_run: 'on'
+          message: xnat_role_reconciler_account_sync_dry_run must be true or false
+        - name: account sync with another usernamePattern
+          ok: false
+          account_sync: true
+          plugins:
+            - name: openid
+              config:
+                - mechanism: authplugins
+                  entry: keycloak
+                  properties: { openid.keycloak.usernamePattern: '[email]' }
+          message: openid.keycloak.usernamePattern
+        - name: account sync without a usernamePattern
+          ok: false
+          account_sync: true
+          plugins:
+            - name: openid
+              config:
+                - mechanism: authplugins
+                  entry: keycloak
+                  properties: {}
+          message: openid.keycloak.usernamePattern
+        - name: account sync with two Keycloak providers
+          ok: false
+          account_sync: true
+          plugins:
+            - name: openid
+              config:
+                - mechanism: authplugins
+                  entry: keycloak
+                  properties: { openid.keycloak.usernamePattern: '[preferred_username]' }
+            - name: other
+              config:
+                - mechanism: authplugins
+                  entry: keycloak
+                  properties: { openid.keycloak.usernamePattern: '[preferred_username]' }
+          message: found 2 provider(s)
         - name: two mappings, one in dry-run
           ok: true
           mappings:
@@ -178,15 +241,19 @@
         - name: defaults
           vars: {}
           dry_run: 'false'
+          account_sync: 'false'
+          account_sync_dry_run: 'false'
           mappings: [{ keycloak_group: /scout-admin, xnat_role: Administrator }]
-          resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 256Mi } }
-        - name: dry-run as an inventory string, a second mapping, a memory override
+          resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 384Mi } }
+        - name: dry-run and account sync as inventory strings, a second mapping, a memory override
           vars:
             xnat_role_reconciler_dry_run: 'true'
             xnat_role_reconciler_mappings:
               - { keycloak_group: /scout-admin, xnat_role: Administrator }
               - { keycloak_group: /forms, xnat_role: CustomFormManager, dry_run: true }
             xnat_role_reconciler_resources: { limits: { memory: 512Mi } }
+            xnat_role_reconciler_account_sync: 'true'
+            xnat_role_reconciler_account_sync_dry_run: true
             xnat_role_reconciler_image_repository: registry.test/reconciler
             xnat_role_reconciler_image_tag: '1.2.3'
             xnat_role_reconciler_xnat_username: svc-roles
@@ -196,6 +263,8 @@
             keycloak_realm_name: other
             xnat_helm_release_name: xnat-site
           dry_run: 'true'
+          account_sync: 'true'
+          account_sync_dry_run: 'true'
           mappings:
             - { keycloak_group: /scout-admin, xnat_role: Administrator }
             - { keycloak_group: /forms, xnat_role: CustomFormManager, dry_run: true }

@@ -1,0 +1,425 @@
+# Apache's apache/hive:standalone-metastore-4.2.1 build bundles these jars under opt/hive/lib/
+# and opt/hadoop/. Scout's jars (opt/hive/auxlib/) and the OS packages carry no exceptions.
+# See docs/internal/ci-security-scanning.md. To rebuild after a base bump, scan the image with
+# `trivy image --severity CRITICAL,HIGH --ignorefile /dev/null --format json` and list each
+# finding that has a FixedVersion by VulnerabilityID and PkgPath.
+vulnerabilities:
+  - id: CVE-2023-39410 # avro 1.9.2
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/avro-1.9.2.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/avro-1.9.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2024-13009 # jetty-server 9.4.53.v20231009
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/jetty-server-9.4.53.v20231009.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2024-47554 # commons-io 2.8.0
+    paths:
+      - opt/hive/lib/velocity-engine-core-2.3.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2024-47561 # avro 1.9.2
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/avro-1.9.2.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/avro-1.9.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2024-57699 # json-smart 2.5.0
+    paths:
+      - opt/hive/lib/json-smart-2.5.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-14813 # bcprov-jdk18on 1.78.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/bcprov-jdk18on-1.78.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-24970 # netty-handler 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-27821 # hadoop-hdfs-native-client 3.4.1
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/hadoop-hdfs-native-client-3.4.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-41249 # spring-core 5.3.39
+    paths:
+      - opt/hive/lib/spring-core-5.3.39.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-48734 # commons-beanutils 1.9.4
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/commons-beanutils-1.9.4.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/commons-beanutils-1.9.4.jar
+      - opt/hive/lib/commons-beanutils-1.9.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-52999 # jackson-core 2.12.7
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-core-2.12.7.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-core-2.12.7.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-55163 # grpc-netty-shaded 1.72.0, netty-codec-http2 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http2-4.1.100.Final.jar
+      - opt/hive/lib/grpc-netty-shaded-1.72.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-59419 # netty-codec-smtp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-smtp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2025-67721 # aircompressor 2.0.2
+    paths:
+      - opt/hive/lib/aircompressor-2.0.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-2332 # jetty-http 9.4.53.v20231009, jetty-http 9.4.57.v20241219
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/jetty-http-9.4.53.v20231009.jar
+      - opt/hive/lib/jetty-http-9.4.57.v20241219.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-5598 # bcprov-jdk18on 1.78.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/bcprov-jdk18on-1.78.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-8763 # bcprov-jdk18on 1.78.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/bcprov-jdk18on-1.78.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-10050 # jetty-security 9.4.53.v20231009, jetty-security 9.4.57.v20241219
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/jetty-security-9.4.53.v20231009.jar
+      - opt/hive/lib/jetty-security-9.4.57.v20241219.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-13506 # bcprov-jdk18on 1.78.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/bcprov-jdk18on-1.78.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-24281 # zookeeper 3.8.4
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/zookeeper-3.8.4.jar
+      - opt/hive/lib/zookeeper-3.8.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-24308 # zookeeper 3.8.4
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/zookeeper-3.8.4.jar
+      - opt/hive/lib/zookeeper-3.8.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-33870 # netty-codec-http 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-33871 # netty-codec-http2 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http2-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-40458 # pac4j-core 4.5.8
+    paths:
+      - opt/hive/lib/pac4j-core-4.5.8.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-41720 # spring-ldap-core 2.4.4
+    paths:
+      - opt/hive/lib/spring-ldap-core-2.4.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-42579 # netty-codec-dns 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-dns-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-42583 # netty-codec 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-42584 # netty-codec-http 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-42587 # netty-codec-http 4.1.100.Final, netty-codec-http2 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http-4.1.100.Final.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http2-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-43869 # libthrift 0.16.0
+    paths:
+      - opt/hive/lib/libthrift-0.16.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-43871 # libthrift 0.16.0
+    paths:
+      - opt/hive/lib/libthrift-0.16.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-44249 # netty-handler 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-44250 # netty-codec-redis 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-redis-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-44890 # netty-codec-redis 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-redis-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-44891 # netty-codec-stomp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-stomp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-44893 # netty-codec-haproxy 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-haproxy-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-45416 # netty-handler 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-45674 # netty-resolver-dns 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-resolver-dns-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-46340 # netty-transport-sctp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-transport-sctp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-47691 # netty-resolver-dns 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-resolver-dns-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-48006 # netty-codec-redis 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-redis-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-48059 # netty-codec-haproxy 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-haproxy-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-48586 # libthrift 0.16.0
+    paths:
+      - opt/hive/lib/libthrift-0.16.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-50010 # netty-handler 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-50011 # netty-codec-redis 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-redis-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-54399 # httpcore5 5.1.3
+    paths:
+      - opt/hive/lib/httpcore5-5.1.3.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-54428 # httpcore5-h2 5.1.3
+    paths:
+      - opt/hive/lib/httpcore5-h2-5.1.3.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-54512 # jackson-databind 2.12.7.1, jackson-databind 2.16.1, jackson-databind 2.18.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-databind-2.12.7.1.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-databind-2.12.7.1.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-databind-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-54513 # jackson-databind 2.12.7.1, jackson-databind 2.16.1, jackson-databind 2.18.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-databind-2.12.7.1.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-databind-2.12.7.1.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-databind-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-55831 # netty-codec-http 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-55833 # netty-codec-http 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-55851 # netty-codec-haproxy 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-haproxy-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56740 # jline-remote-telnet 3.25.0
+    paths:
+      - opt/hive/lib/jline-3.25.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56741 # jline-remote-telnet 3.25.0
+    paths:
+      - opt/hive/lib/jline-3.25.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56745 # netty-codec-http 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56817 # netty-codec-xml 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-xml-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56819 # netty-codec-http2 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-http2-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56820 # netty-handler-ssl-ocsp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-ssl-ocsp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56821 # netty-handler-ssl-ocsp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-ssl-ocsp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-56822 # netty-handler-ssl-ocsp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-ssl-ocsp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-59901 # netty-codec 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-59902 # netty-transport-sctp 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-transport-sctp-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-68494 # jackson-core 2.12.7, jackson-core 2.16.1, jackson-core 2.18.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-core-2.12.7.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-core-2.12.7.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-core-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-68497 # jackson-databind 2.16.1, jackson-databind 2.18.1
+    paths:
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-databind-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-73507 # netty-codec-xml 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-codec-xml-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-75595 # netty-handler 4.1.100.Final
+    paths:
+      - opt/hadoop/share/hadoop/hdfs/lib/netty-handler-4.1.100.Final.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-77422 # jline-builtins 3.25.0
+    paths:
+      - opt/hive/lib/jline-3.25.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-77423 # jline-builtins 3.25.0
+    paths:
+      - opt/hive/lib/jline-3.25.0.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-89407 # jackson-core 2.18.1
+    paths:
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-89425 # jackson-core 2.12.7, jackson-core 2.16.1, jackson-core 2.18.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-core-2.12.7.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-core-2.12.7.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-core-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-91776 # jackson-databind 2.12.7.1, jackson-databind 2.16.1, jackson-databind 2.18.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-databind-2.12.7.1.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-databind-2.12.7.1.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-databind-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-91777 # jackson-databind 2.12.7.1, jackson-databind 2.16.1, jackson-databind 2.18.1
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/jackson-databind-2.12.7.1.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/jackson-databind-2.12.7.1.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+      - opt/hive/lib/jackson-databind-2.16.1.jar
+      - opt/hive/lib/parquet-hadoop-bundle-1.15.2.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-93451 # snappy-java 1.1.10.4
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/snappy-java-1.1.10.4.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/snappy-java-1.1.10.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-102554 # guava 22.0, guava 27.0-jre, guava 32.0.1-jre, guava 33.4.7-jre
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/guava-27.0-jre.jar
+      - opt/hadoop/share/hadoop/common/lib/hadoop-shaded-guava-1.3.0.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/guava-27.0-jre.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/hadoop-shaded-guava-1.3.0.jar
+      - opt/hive/lib/guava-22.0.jar
+      - opt/hive/lib/hive-iceberg-handler-4.2.1.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.
+  - id: CVE-2026-108106 # snappy-java 1.1.10.4
+    paths:
+      - opt/hadoop/share/hadoop/common/lib/snappy-java-1.1.10.4.jar
+      - opt/hadoop/share/hadoop/hdfs/lib/snappy-java-1.1.10.4.jar
+    expired_at: 2027-01-31
+    statement: Fixed only by a new apache/hive tag.

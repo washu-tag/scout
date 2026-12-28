@@ -149,8 +149,8 @@
             X-Powered-By: ''
             Server: ''
 
-# The global headers without a Content-Security-Policy, for an app that sends its
-# own: the launchpad sets a per-request nonce policy that a fixed header would replace.
+# The global headers without a Content-Security-Policy, for an app that sends its own
+# nonce policy (the launchpad, Superset); that policy must carry frame-ancestors itself.
 - name: Apply security headers middleware for apps that set their own CSP
   kubernetes.core.k8s:
     state: present

@@ -96,7 +96,8 @@ smtp:
   host: mailhog-service.mailhog
   port: '1025'
   from: example@example.com
-  fromDisplayName: Scout
+  # Empty is siteName.
+  fromDisplayName: ''
   replyTo: ''
   replyToDisplayName: ''
   envelopeFrom: ''
@@ -106,6 +107,12 @@ smtp:
   debug: 'false'
 # Terms-of-use localization overrides (realm messageBundles.en).
 termsLocalizations: {}
+# The platform's name, which the launchpad shows beside siteName. Empty is XNAT.
+productName: XNAT
+# The site's name: the realm's display name, which the sign-in pages, the Terms of Use
+# ("<siteName> Terms of Use" unless termsLocalizations sets termsTitle) and the account
+# emails show. Empty is productName.
+siteName: ''
 # Trino AuthZ user-profile attributes (OPA data-access dimensions). The realm reads
 # display_name/options/max_length/value_pattern per attribute; column is the OPA
 # side of the same map (unused here). options set per site turns an attribute into a
@@ -121,6 +128,10 @@ siteGroups: []
 #  - name: xnat-form-manager
 #    display_name: Form managers
 #    description: Can build and publish custom forms in XNAT
+# Groups whose members see XNAT's own pages: the Legacy XNAT launchpad chip and Data
+# Explorer's links into them. Each holds the realm role legacy-xnat. Names are
+# scout-admin, scout-user (everyone) or a group in siteGroups. Only with enableXnat.
+legacyXnatGroups: [scout-admin]
 
 secrets: {}
 #  KEYCLOAK_PASSWORD:

@@ -11,10 +11,12 @@
     "docs-assets": "tsx scripts/generate-doc-assets.ts"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1188.0",
     "jose": "^6.2.17",
     "next": "^16.4.1",
     "next-auth": "^4.24.12",
     "pg": "^8.23.1",
+    "pg-connection-string": "^2.14.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-icons": "^5.7.0",

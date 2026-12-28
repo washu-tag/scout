@@ -78,7 +78,7 @@ configurations.all {
 		def g = details.requested.group
 		def n = details.requested.name
 		if (g == 'org.apache.tomcat.embed') {
-			details.useVersion '11.0.25' // CVE-2026-65182/-65905/-68525 (CRITICAL)
+			details.useVersion '11.0.30' // CVE-2026-65182/-65905/-68525/-118028 (CRITICAL)
 			details.because 'Trivy CRITICAL'
 		} else if (g == 'io.netty' && n.startsWith('netty') && !n.contains('tcnative')) {
 			details.useVersion '4.2.17.Final' // CVE-2026-75595 (CRITICAL, netty-handler); bump the modules in lockstep

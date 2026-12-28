@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# hive-db-init as hive_iam with an RDS IAM auth token instead of the RDS master's password
+# (RDS IAM auth, deploy/required-secrets.md). A site opts in by pointing the hive-db Flux
+# Kustomization here; ../db stays the default.
+resources:
+  - ../db
+  - serviceaccount.yaml
+patches:
+  - path: job.yaml

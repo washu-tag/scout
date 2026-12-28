@@ -68,7 +68,7 @@ runs:
         ADVANCE_MAIN: ${{ inputs.advance-main }}
       run: |
         set -euo pipefail
-        # GHCR can briefly 404 content it just accepted.
+        # GHCR can briefly 404 content it just accepted, or refuse an upload.
         retry() {
           local delay
           for delay in 5 15; do
@@ -131,7 +131,7 @@ runs:
             --export-manifest "$RUNNER_TEMP/haul-manifest.json"
           manifest_digest="sha256:$(sha256sum "$RUNNER_TEMP/haul-manifest.json" | cut -d ' ' -f 1)"
         fi
-        oras push "${BUNDLE_REPO}:${VERSION}" \
+        retry oras push "${BUNDLE_REPO}:${VERSION}" \
           --artifact-type application/vnd.hauler.bundle.v1+zstd \
           "scout-${VERSION}.tar.zst:application/zstd" "${annotations[@]}" \
           --annotation "io.scout.build.manifest-digest=${manifest_digest}" \

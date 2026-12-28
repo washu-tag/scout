@@ -1,3 +1,5 @@
 ---
 # Main entry point for scout_common role
 # This role provides shared tasks that can be included by other roles
+- name: Check and trim the platform's and the site's names
+  ansible.builtin.import_tasks: site_names.yaml

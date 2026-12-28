@@ -1,5 +1,6 @@
 # Local-dev fixture standing in for the per-service catalog ConfigMaps the
-# Ansible roles publish (open-webui, minio, temporal, grafana), so
+# Ansible roles and charts publish (open-webui, xnat, data-explorer, minio,
+# temporal, grafana), so
 # `npm run dev` renders a page comparable to a full deployment.
 apiVersion: launchpad.scout.xnat.org/v1alpha1
 kind: Catalog
@@ -12,6 +13,15 @@ chips:
     link: { subdomain: chat }
     group: core
     weight: 10
+  - id: data-explorer
+    title: Data Explorer
+    description: Find, review and work through imaging studies
+    iconData: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDBiOGRiIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTMgNWEyIDIgMCAwIDEgMi0yaDE0YTIgMiAwIDAgMSAyIDJ2MTRhMiAyIDAgMCAxLTIgMkg1YTIgMiAwIDAgMS0yLTJ6TTggOGE0IDYgMCAwIDAgOCAwTTcgMTNjMSA0IDkgNCAxMCAwTTEyIDd2MTAiLz48L3N2Zz4=
+    tone: cyan
+    stage: early-access
+    link: { subdomain: data-explorer }
+    group: imaging
+    weight: 20
   - id: lake
     title: Lake
     description: Medical data lake storage
@@ -39,3 +49,18 @@ chips:
     group: admin
     weight: 40
     audience: admin
+---
+# XNAT's chip shows only to holders of the legacy-xnat realm role, which needs v1alpha3.
+# Run the dev server with DEV_ROLES=legacy-xnat to see it.
+apiVersion: launchpad.scout.xnat.org/v1alpha3
+kind: Catalog
+chips:
+  - id: xnat
+    title: Legacy XNAT
+    description: Store, organize, and process imaging studies
+    icon: archive
+    tone: rose
+    link: { subdomain: xnat }
+    group: imaging
+    weight: 30
+    roles: [legacy-xnat]

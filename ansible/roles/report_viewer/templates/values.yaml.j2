@@ -5,6 +5,8 @@ image:
   repository: "{{ report_viewer_image_repository }}"
   tag: "{{ report_viewer_image_tag }}"
 
+productName: {{ scout_display_name | to_json }}
+
 resources: {{ report_viewer_resources_default | combine(report_viewer_resources | default({}), recursive=true) | to_json }}
 
 # Site-admin-authorable action buttons. `custom` is empty by

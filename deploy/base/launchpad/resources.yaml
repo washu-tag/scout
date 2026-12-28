@@ -70,8 +70,10 @@ spec:
       # as off or 0123 a string.
       disabledSenders: ${sq}${launchpad_notification_disabled_senders:=}${sq}
       rateLimit: ${sq}${launchpad_notification_rate_limit:=}${sq}
-    scoutEnv: '${scout_env}'
+    productName: ${dq}${product_name:=XNAT}${dq}
+    scoutEnv: ${dq}${scout_env}${dq}
     deployerName: ${dq}${deployer_name}${dq}
+    showDeveloperCredit: '${launchpad_show_developer_credit:=true}'
     docsUrl: '${scout_docs_url}'
     auth:
       keycloak:
