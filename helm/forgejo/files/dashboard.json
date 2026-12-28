@@ -198,7 +198,7 @@
       "description": "Notebook git requests the gate checked: 202 let through, 401 and 403 refused.",
       "gridPos": { "x": 12, "y": 13, "w": 12, "h": 8 },
       "datasource": { "type": "loki", "uid": "${loki}" },
-      "fieldConfig": { "defaults": { "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 80, "stacking": { "mode": "normal" } } } },
+      "fieldConfig": { "defaults": { "noValue": "None in this time range", "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 80, "stacking": { "mode": "normal" } } } },
       "targets": [
         {
           "refId": "A",
@@ -269,7 +269,7 @@
       "gridPos": { "x": 12, "y": 22, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "interval": "5m",
-      "fieldConfig": { "defaults": { "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 80, "stacking": { "mode": "normal" } } } },
+      "fieldConfig": { "defaults": { "noValue": "None in this time range", "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 80, "stacking": { "mode": "normal" } } } },
       "targets": [
         {
           "refId": "A",
@@ -315,6 +315,7 @@
       "title": "Forgejo errors",
       "gridPos": { "x": 0, "y": 31, "w": 24, "h": 9 },
       "datasource": { "type": "loki", "uid": "${loki}" },
+      "fieldConfig": { "defaults": { "noValue": "None in this time range" } },
       "options": { "sortOrder": "Descending", "wrapLogMessage": true },
       "targets": [
         {

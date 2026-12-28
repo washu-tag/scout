@@ -44,7 +44,7 @@ spec:
               {{- toYaml $np.prometheus.podLabels | nindent 14 }}
       ports:
         - protocol: TCP
-          port: http
+          port: metrics
     {{- end }}
 ---
 # Forgejo and its git-gate reach Keycloak at its public address, so through Traefik.
