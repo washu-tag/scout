@@ -55,6 +55,9 @@ data:
         crossOriginClipboard: true
         group: core
         weight: 30
+        {{- if and (include "launchpad.clearAppLogins" .) (not .Values.auth.jupyterHubs) }}
+        enabled: false
+        {{- end }}
       - id: admin-users
         title: Users
         description: Approve requests and manage user access

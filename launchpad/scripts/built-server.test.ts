@@ -56,6 +56,7 @@ describe('the built server', () => {
       "default-src 'none'; script-src 'self'; frame-ancestors https://scout.test",
     );
     const script = await ask('GET', `${ROUTE}?script=1`, app);
+    assert.strictEqual(script.headers['x-content-type-options'], 'nosniff');
     const listeners: string[] = [];
     const frame = {
       window: {},
@@ -87,15 +88,5 @@ describe('the built server', () => {
         path,
       );
     }
-  });
-
-  it('does not start with a setting it cannot read', { timeout: 15_000 }, async () => {
-    const broken = start({ PORT: String(PORT + 1), LAUNCHPAD_APP_COOKIES: 'made-up-value' });
-    let log = '';
-    broken.stderr!.on('data', (chunk) => (log += chunk));
-    const [code] = await once(broken, 'exit');
-    assert.strictEqual(code, 1);
-    assert.match(log, /LAUNCHPAD_APP_COOKIES is missing or not valid/);
-    assert.ok(!log.includes('made-up-value'));
   });
 });

@@ -1,13 +1,6 @@
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  clearsAppLogins,
-  edgeIdentity,
-  edgeUserDiffers,
-  hasMarker,
-  markerCookie,
-  warnEdgeUserMissing,
-} from '@/lib/clearMarker';
+import { clearsAppLogins, edgeUserDiffers, hasMarker, markerCookie } from '@/lib/clearMarker';
 import { REAUTH_REQUIRED, ssoSessionActive } from '@/lib/keycloakToken';
 import { USER_MISMATCH } from '@/lib/sessionRecovery';
 
@@ -28,7 +21,6 @@ export async function GET(req: NextRequest) {
 
 async function sessionStatus(req: NextRequest): Promise<number> {
   const jwt = await getToken({ req });
-  if (clearsAppLogins() && !edgeIdentity(req)) warnEdgeUserMissing();
   if (edgeUserDiffers(req, jwt)) return USER_MISMATCH;
   const active = jwt ? await ssoSessionActive(jwt) : false;
   if (active === null) return 503;

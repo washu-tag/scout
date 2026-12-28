@@ -9,7 +9,7 @@ export function emptyStorage(clear: string, cleared: string, launchpad: string) 
   const empty = async () => {
     localStorage.clear();
     sessionStorage.clear();
-    const databases = async () => (await indexedDB.databases?.()) ?? [];
+    const databases = async () => indexedDB.databases();
     await Promise.all(
       (await databases()).map(
         ({ name }) =>
@@ -51,7 +51,6 @@ export function storageScript(launchpad: string): Response {
     headers: {
       'Content-Type': 'text/javascript; charset=utf-8',
       'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

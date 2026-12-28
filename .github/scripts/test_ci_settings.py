@@ -85,7 +85,11 @@ def test_the_two_user_spec_runs_with_clearing_on():
     inventory = yaml.safe_load(
         (ROOT / ".github/ci_resources/inventory.yaml").read_text()
     )
-    assert inventory["k3s_cluster"]["vars"]["launchpad_clear_app_logins"] is True
+    defaults = yaml.safe_load(
+        (ROOT / "ansible/roles/launchpad/defaults/main.yaml").read_text()
+    )
+    switch = "launchpad_clear_app_logins"
+    assert inventory["k3s_cluster"]["vars"].get(switch, defaults[switch]) is True
     assert "app-login-follows-sign-in.spec.ts" in step("Auth playwright tests")["run"]
 
 

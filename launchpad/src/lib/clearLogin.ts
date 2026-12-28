@@ -3,7 +3,6 @@ import { domainToASCII } from 'node:url';
 
 export interface JupyterHub {
   host: string;
-  basePath: string;
   // Each user's notebook server has a host of its own, <label>.<host>.
   userHosts: boolean;
 }
@@ -35,22 +34,6 @@ export function isClearableHost(host: string, launchpadHost: string, unframed: s
   return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(labels) && !unframed.includes(host);
 }
 
-// Python's urllib.parse.quote, which also escapes the characters encodeURIComponent keeps.
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
-export function jupyterCookieName(username: string): string {
-  return `jupyterhub-user-${quote(username.toLowerCase()).replaceAll('%2F', '/')}`;
-}
-
-function jupyterUserPath(username: string): string {
-  return quote(username.toLowerCase()).replaceAll('%40', '@');
-}
-
 // JupyterHub's default subdomain_hook_idna.
 export function jupyterUserLabel(username: string): string {
   const name = username.toLowerCase();
@@ -68,47 +51,17 @@ export function jupyterUserHost(hub: JupyterHub, username: string): string {
 }
 
 function expired(name: string, path: string, domain?: string): string {
-  return `${name}=; Path=${path}; ${domain ? `Domain=${domain}; ` : ''}Max-Age=0; Secure; HttpOnly`;
+  return `${name}=; Path=${path}; ${domain ? `Domain=${domain}; ` : ''}Max-Age=0; Secure`;
 }
 
 // The Set-Cookie headers that clear an app host's login. A cookie the browser does not send
-// here, because it belongs to a path, is named: JupyterHub's and `named`.
-export function expiredCookies(
-  host: string,
-  received: string[],
-  hubs: JupyterHub[],
-  username?: string,
-  named: AppCookie[] = [],
-): string[] {
-  const cookies = [
+// here, because it belongs to a path, is in `named`.
+export function expiredCookies(host: string, received: string[], named: AppCookie[]): string[] {
+  return [
     ...received.flatMap((name) => [expired(name, '/'), expired(name, '/', host)]),
     ...expiredAlbCookies(),
     ...named.filter((cookie) => cookie.host === host).map(({ name, path }) => expired(name, path)),
   ];
-  for (const hub of hubs) {
-    const base = hub.basePath.replace(/\/+$/, '');
-    if (host === hub.host) {
-      cookies.push(
-        expired('jupyterhub-hub-login', `${base}/hub/`),
-        expired('jupyterhub-hub-login', `${base}/hub/`, hub.host),
-        expired('_xsrf', `${base}/hub/`),
-        expired('jupyterhub-session-id', `${base}/`, hub.userHosts ? hub.host : undefined),
-      );
-    }
-    if (username && host === jupyterUserHost(hub, username)) {
-      const path = `${base}/user/${jupyterUserPath(username)}/`;
-      const name = jupyterCookieName(username);
-      if (COOKIE_NAME.test(name)) cookies.push(expired(name, path));
-      cookies.push(expired('_xsrf', path));
-    }
-  }
-  return cookies;
-}
-
-// A login cookie that still arrives after a clear was set for a domain above the host, which an
-// answer of the host does not name.
-export function receivedLogin(host: string, received: string[], named: AppCookie[]): boolean {
-  return named.some((cookie) => cookie.host === host && received.includes(cookie.name));
 }
 
 function isPath(value: unknown): value is string {
@@ -117,7 +70,7 @@ function isPath(value: unknown): value is string {
 
 function isJupyterHub(value: unknown): value is JupyterHub {
   const hub = value as JupyterHub | null;
-  return isHostname(hub?.host) && isPath(hub.basePath) && typeof hub.userHosts === 'boolean';
+  return isHostname(hub?.host) && typeof hub.userHosts === 'boolean';
 }
 
 function isAppCookie(value: unknown): value is AppCookie {
@@ -152,9 +105,4 @@ export function jupyterHubs(setting: string | undefined): JupyterHub[] {
 
 export function appCookies(setting: string | undefined): AppCookie[] {
   return listSetting('LAUNCHPAD_APP_COOKIES', setting, isAppCookie);
-}
-
-// Hosts to clear that no chip of the catalog names.
-export function clearHosts(setting: string | undefined): string[] {
-  return listSetting('LAUNCHPAD_CLEAR_HOSTS', setting, isHostname);
 }

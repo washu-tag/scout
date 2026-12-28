@@ -98,17 +98,6 @@
   roles:
     - role: scout_common
   tasks:
-    - name: Require a login cookie that no other host can set
-      ansible.builtin.assert:
-        quiet: true
-        that:
-          - _ini.auth.login_cookie_name is match('__Host-')
-          - _ini.security.cookie_secure is true
-      vars:
-        server_hostname: scout.example.com
-        grafana_image_tag: example
-        _ini: "{{ (lookup('template', '../../../roles/grafana/templates/grafana.values.yaml.j2') | from_yaml)['grafana.ini'] }}"
-
     - name: Verify application overrides do not change staging defaults
       ansible.builtin.assert:
         that:

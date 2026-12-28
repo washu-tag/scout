@@ -22,7 +22,7 @@
     scout_knowledge_notebook_skill_files: []
     _hub: "{{ (lookup('template', '../../../roles/jupyter/templates/values.yaml.j2') | from_yaml).hub }}"
   tasks:
-    - name: Require login cookies that no other host can set
+    - name: Require login cookies with the path /, which the launchpad can clear
       ansible.builtin.assert:
         quiet: true
         that:

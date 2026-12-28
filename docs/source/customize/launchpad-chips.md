@@ -166,7 +166,7 @@ would resolve off-site, are rejected too.
 
 On a site that clears app logins, the host of every enabled chip under the Scout host must
 answer the check in {ref}`App Logins on a Shared Browser <launchpad-app-logins>`. When a
-host does not, a sign-in waits for it, and its chip does not open inside the launchpad.
+host does not, the launchpad ends the sign-in at every change of user on a browser.
 
 Every chip also appears in the launchpad's navigation rail: the `core` group's chips at
 the top, then one entry per other group, a menu when it has more than one chip, with

@@ -1,6 +1,6 @@
-import type { ClearReport, ClearState, ClearTarget, NotebookHost } from './clearState';
+import type { ClearReport, ClearState } from './clearState';
 import { REAUTH_REQUIRED } from './keycloakToken';
-import { edgeSessionGone, MARKER_TOO_LARGE, NO_EDGE_USER, USER_MISMATCH } from './sessionRecovery';
+import { edgeSessionGone, MARKER_TOO_LARGE, USER_MISMATCH } from './sessionRecovery';
 
 const LOCK = 'scout-clear';
 const CHANNEL = 'scout-session';
@@ -9,45 +9,29 @@ const LOCK_WAIT_MS = 40_000;
 const SIGN_OUT_LIMIT_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 3_000;
 const RETRY_AFTER_MS = [0, 1_000, 3_000];
-const FULL_ROUNDS = 2;
 // Time for every tab to close its app frames: an answer to a frame could bring a login back.
 const CLOSE_FRAMES_MS = 250;
-// A page that starts its sign-in keeps the lock until it unloads, or this long.
-const NAVIGATION_MS = 10_000;
-// The answer of a launchpad pod from before /api/clear-state.
-const NOT_FOUND = 404;
 
 export interface AppAccess {
   all: boolean;
   clean: string[];
-  targets: ClearTarget[];
-  notebooks: NotebookHost[];
+  // Hosts outside the catalog whose clear failed.
+  targets: string[];
   phase?: 'clearing' | 'failed';
 }
 
-export const EVERY_APP: AppAccess = { all: true, clean: [], targets: [], notebooks: [] };
+export const EVERY_APP: AppAccess = { all: true, clean: [], targets: [] };
 
 export type HostAccess = 'open' | 'blocked' | 'unknown' | 'pending' | 'failed';
 
 export function hostAccess(access: AppAccess, host: string): HostAccess {
   if (access.all) return 'open';
-  if (otherUsersNotebook(access.notebooks, host)) return 'blocked';
-  const blocked = access.targets.some(
-    (target) =>
-      target.host === host || target.host.endsWith(`.${host}`) || host.endsWith(`.${target.host}`),
-  );
-  if (blocked) return access.phase === 'clearing' ? 'pending' : 'blocked';
+  if (access.targets.includes(host)) return access.phase === 'clearing' ? 'pending' : 'blocked';
   if (access.clean.includes(host)) return 'open';
   return access.phase === 'failed' ? 'failed' : 'unknown';
 }
 
-function otherUsersNotebook(notebooks: NotebookHost[], host: string): boolean {
-  return notebooks.some((own) => host.endsWith(`.${own.hub}`) && host !== own.host);
-}
-
 export type OpenResult = AppAccess | 'failed' | 'session';
-
-export type SignInResult = boolean | 'session' | 'failed';
 
 export interface FlowDeps {
   fetch: typeof fetch;
@@ -57,6 +41,8 @@ export interface FlowDeps {
   clearStorage: (host: string, timeoutMs: number) => Promise<boolean>;
   // Tells this tab and the others to close their app frames.
   clearing: () => void;
+  // Ends the launchpad's own session.
+  signOut: () => Promise<unknown>;
 }
 
 // Tells this tab and the others that a clear starts. A browser without BroadcastChannel tells
@@ -83,9 +69,8 @@ export function createClearing(Channel: typeof BroadcastChannel | undefined) {
   };
 }
 
-const keyOf = (target: ClearTarget) => `${target.host}|${target.user ?? ''}`;
-
-export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }: FlowDeps) {
+export function createClearFlow(deps: FlowDeps) {
+  const { fetch, sleep, locks, clearStorage, clearing } = deps;
   async function withLock<T>(waitMs: number, run: () => Promise<T>, busy: () => Promise<T>) {
     if (!locks) return run();
     let started = false;
@@ -100,8 +85,8 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
     }
   }
 
-  async function attempt<T>(tries: number, run: () => Promise<T | null>): Promise<T | null> {
-    for (const wait of RETRY_AFTER_MS.slice(0, tries)) {
+  async function attempt<T>(run: () => Promise<T | null>): Promise<T | null> {
+    for (const wait of RETRY_AFTER_MS) {
       if (wait > 0) await sleep(wait);
       try {
         const result = await run();
@@ -116,7 +101,7 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
   // The last answer, or null when none came.
   async function stateRequest(path: string, init: RequestInit = {}): Promise<Response | null> {
     let last: Response | null = null;
-    await attempt(RETRY_AFTER_MS.length, async () => {
+    await attempt(async () => {
       last = null;
       last = await fetch(path, {
         ...init,
@@ -125,35 +110,26 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       const { status } = last;
-      const retry = status === NOT_FOUND || (status >= 500 && status !== MARKER_TOO_LARGE);
+      const retry = status >= 500 && status !== MARKER_TOO_LARGE;
       return retry ? null : last;
     });
     return last;
   }
 
-  async function readState(
-    signin: boolean,
-  ): Promise<ClearState | 'failed' | 'session' | 'no-edge-user'> {
-    const response = await stateRequest(`/api/clear-state?signin=${signin ? 1 : 0}`);
+  async function readState(): Promise<ClearState | 'failed' | 'session'> {
+    const response = await stateRequest('/api/clear-state');
     if (!response) return 'failed';
     if (edgeSessionGone(response) || [REAUTH_REQUIRED, USER_MISMATCH].includes(response.status)) {
       return 'session';
     }
-    if (response.status === NO_EDGE_USER) return 'no-edge-user';
     if (!response.ok) return 'failed';
     return (response.json() as Promise<ClearState>).catch(() => 'failed' as const);
   }
 
-  async function readAccess(): Promise<ClearState | 'failed' | 'session'> {
-    const state = await readState(false);
-    return state === 'no-edge-user' ? 'failed' : state;
-  }
-
-  const accessOf = ({ clean, targets, notebooks }: ClearState): AppAccess => ({
+  const accessOf = ({ clean, targets }: ClearState): AppAccess => ({
     all: false,
     clean,
     targets,
-    notebooks,
   });
 
   async function closeFrames(): Promise<void> {
@@ -161,33 +137,25 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
     await sleep(CLOSE_FRAMES_MS);
   }
 
-  async function clearOne(target: ClearTarget, tries: number): Promise<boolean> {
-    const query = new URLSearchParams();
-    if (target.storage) query.set('storage', '1');
-    if (target.user) query.set('user', target.user);
-    const post = async (search: string) => {
-      const response = await fetch(`https://${target.host}/.scout/clear-login${search}`, {
+  async function clearOne(host: string): Promise<boolean> {
+    const cleared = await attempt(async () => {
+      const response = await fetch(`https://${host}/.scout/clear-login`, {
         method: 'POST',
         credentials: 'include',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      return response.ok ? ((await response.json()) as { cleared?: unknown }).cleared : null;
-    };
-    const cleared = await attempt(tries, async () => {
-      let answer = await post(`?${query}`);
-      // The request carried a login cookie: only a second one shows whether it is gone.
-      if (answer === false) answer = await post('');
+      const answer = response.ok
+        ? ((await response.json()) as { cleared?: unknown }).cleared
+        : null;
       if (answer !== true) return null;
-      if (target.storage && !(await clearStorage(target.host, REQUEST_TIMEOUT_MS))) return null;
+      if (!(await clearStorage(host, REQUEST_TIMEOUT_MS))) return null;
       return true;
     });
     return cleared !== null;
   }
 
-  async function clearAll(targets: ClearTarget[], tries = RETRY_AFTER_MS.length) {
-    const results = await Promise.all(
-      targets.map((target) => clearOne(target, target.once ? 1 : tries)),
-    );
+  async function clearAll(targets: string[]) {
+    const results = await Promise.all(targets.map(clearOne));
     return {
       cleared: targets.filter((_, i) => results[i]),
       failed: targets.filter((_, i) => !results[i]),
@@ -203,67 +171,63 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
     return response !== null && [204, USER_MISMATCH].includes(response.status);
   }
 
-  // Clears what an earlier sign-in left, then signs in; a failed clear does not stop the sign-in.
-  // False: another tab holds the lock, or the sign-in gave no answer in time. `session`: the edge
-  // signs in first. `failed`: no edge user.
-  function signInAfterClear(signIn: () => Promise<unknown>): Promise<SignInResult> {
-    return withLock<SignInResult>(
-      LOCK_WAIT_MS,
-      async () => {
-        const state = await readState(true);
-        if (state === 'session') return 'session';
-        if (state === 'no-edge-user') return 'failed';
-        if (state !== 'failed' && state.state === 'needed') {
-          await closeFrames();
-          const result = await clearAll(state.targets);
-          await report({ signin: true, full: true, ...result });
-        }
-        const answered = await Promise.race([
-          signIn().then(() => true),
-          sleep(NAVIGATION_MS).then(() => false),
-        ]);
-        if (answered) await sleep(NAVIGATION_MS);
-        return answered;
-      },
-      async () => false,
-    );
+  // Ends the Scout sign-in: Keycloak's session and the load balancer's at the server, which
+  // needs the launchpad's session, then that one. Gives the sign-out address of the edge.
+  async function endSession(): Promise<string | null> {
+    try {
+      clearing();
+    } catch {
+      // The sign-out goes on without the other tabs.
+    }
+    const address = await fetch('/api/signout', {
+      method: 'POST',
+      signal: AbortSignal.timeout(SIGN_OUT_LIMIT_MS),
+    })
+      .then((response) => response.json())
+      .then(({ redirectUrl }) => (typeof redirectUrl === 'string' ? redirectUrl : null))
+      .catch(() => null);
+    // The sign-out of the edge comes next, whatever happens to the launchpad's own.
+    await Promise.race([deps.signOut().catch(() => {}), sleep(SIGN_OUT_LIMIT_MS)]);
+    return address;
   }
 
-  function openApps(early: (access: AppAccess) => void): Promise<OpenResult> {
-    return openAppsIn(FULL_ROUNDS, early);
+  function openApps(ended: (hosts: string[]) => void): Promise<OpenResult> {
+    return openAppsIn(true, ended);
   }
 
   // The same after another tab announced a full clear. Clearing in full here too would make the
   // two tabs restart each other for as long as the marker cannot be saved.
-  function followApps(early: (access: AppAccess) => void): Promise<OpenResult> {
-    return openAppsIn(0, early);
+  function followApps(ended: (hosts: string[]) => void): Promise<OpenResult> {
+    return openAppsIn(false, ended);
   }
 
-  function openAppsIn(
-    maxFullRounds: number,
-    early: (access: AppAccess) => void,
-  ): Promise<OpenResult> {
+  // A host that cannot be cleared may hold another user's login, so the sign-in ends. `ended`
+  // gets those hosts first: the page stays, and the edge's session ends through a request.
+  function openAppsIn(inFull: boolean, ended: (hosts: string[]) => void): Promise<OpenResult> {
     return withLock<OpenResult>(
       LOCK_WAIT_MS,
       async () => {
-        const tried = new Set<string>();
-        let fullRounds = 0;
-        for (;;) {
-          const state = await readAccess();
+        for (let cleared = false; ; cleared = true) {
+          const state = await readState();
           if (typeof state === 'string') return state;
           if (state.state === 'off') return EVERY_APP;
-          const access = accessOf(state);
-          const full = state.state === 'needed';
-          if (full && ++fullRounds > maxFullRounds) return 'failed';
-          const targets = full
-            ? state.targets
-            : state.targets.filter((target) => !tried.has(keyOf(target)));
-          if (!full && targets.length === 0) return access;
-          if (full) await closeFrames();
-          else early({ ...access, phase: 'clearing' });
-          for (const target of targets) tried.add(keyOf(target));
-          const result = await clearAll(targets);
-          if (!(await report({ signin: false, full, ...result }))) return 'failed';
+          if (state.state === 'done') return accessOf(state);
+          if (cleared || (state.full && !inFull)) return 'failed';
+          if (state.full) await closeFrames();
+          const { failed } = await clearAll(state.targets);
+          if (failed.length > 0) {
+            ended(failed);
+            const edge = await endSession();
+            if (edge) {
+              await fetch(edge, {
+                mode: 'no-cors',
+                credentials: 'include',
+                signal: AbortSignal.timeout(SIGN_OUT_LIMIT_MS),
+              }).catch(() => {});
+            }
+            return 'session';
+          }
+          if (!(await report({ full: state.full, cleared: state.targets }))) return 'failed';
         }
       },
       async () => 'failed',
@@ -274,47 +238,30 @@ export function createClearFlow({ fetch, sleep, locks, clearStorage, clearing }:
     return withLock<OpenResult>(
       LOCK_WAIT_MS,
       async () => {
-        const before = await readAccess();
+        const before = await readState();
         if (typeof before === 'string') return before;
         if (before.state === 'off') return EVERY_APP;
-        if (before.state === 'needed') return 'failed';
-        if (otherUsersNotebook(before.notebooks, host)) return accessOf(before);
-        const user = before.notebooks.find((own) => own.host === host)?.user;
-        const target: ClearTarget = { host, ...(user ? { user } : {}), storage: true };
+        if (before.state === 'clear') return 'failed';
         if (!before.clean.includes(host)) {
-          const result = await clearAll([target]);
-          if (!(await report({ signin: false, full: false, ...result }))) return 'failed';
+          const result = await clearAll([host]);
+          if (!(await report({ full: false, cleared: result.cleared }))) return 'failed';
         }
-        const after = await readAccess();
+        const after = await readState();
         if (typeof after === 'string') return after;
         if (after.state === 'off') return EVERY_APP;
         const access = accessOf(after);
         return after.clean.includes(host)
           ? access
-          : { ...access, targets: [...access.targets, target] };
+          : { ...access, targets: [...access.targets, host] };
       },
       async () => 'failed',
     );
   }
 
-  // Sign out never waits long for the app logins: the next sign-in clears them again.
-  function signOutAfterClear(signOut: () => Promise<unknown>): Promise<void> {
-    const run = async () => {
-      const clear = async () => {
-        await closeFrames();
-        const state = await readAccess();
-        if (typeof state === 'string') return;
-        await clearAll(
-          state.all.map((target) => ({ ...target, storage: false })),
-          1,
-        );
-      };
-      await Promise.race([clear().catch(() => {}), sleep(SIGN_OUT_LIMIT_MS)]);
-      // The sign-out of the edge comes next, whatever happens to the launchpad's own.
-      await Promise.race([signOut().catch(() => {}), sleep(SIGN_OUT_LIMIT_MS)]);
-    };
-    return withLock(SIGN_OUT_LIMIT_MS, run, run);
+  // Sign out clears nothing: the next sign-in of another user does.
+  function signOut(): Promise<string | null> {
+    return withLock(SIGN_OUT_LIMIT_MS, endSession, endSession);
   }
 
-  return { signInAfterClear, openApps, followApps, openHost, signOutAfterClear };
+  return { openApps, followApps, openHost, signOut };
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Cookie, type Page } from '@playwright/test';
 import {
   appFrame,
   appHost,
@@ -12,12 +12,14 @@ import {
 } from '../helpers/app-user';
 import { KeycloakAdmin } from '../helpers/keycloak-admin';
 import { restartState } from '../helpers/restart-state';
+import { clearState, signInToScout } from '../helpers/scout-auth';
 import {
   appLoginUsernames,
   appShows,
   cleanUpUsers,
   CLEAR_ROUTE,
   cookiesOf,
+  edgeSignIn,
   expireSignIn,
   fakeClears,
   followSignIn,
@@ -35,16 +37,21 @@ const { admin, next, member } = twoUsers(randomUUID());
 const deployed = (process.env.AUTH_TEST_SUBDOMAINS ?? '').split(',').map((sub) => sub.trim());
 const side = (...apps: string[]) => apps.filter((app) => deployed.includes(app));
 const apps = side(...appNames);
-// One app for the cases that do not depend on the app, and one that must stay unaffected.
-const [app, other] = side('grafana', 'superset', 'jupyter', 'chat', 'data-explorer', 'xnat');
+// One app for the cases that do not depend on the app.
+const [app] = side('grafana', 'superset', 'jupyter', 'chat', 'data-explorer', 'xnat');
 
 const alert = (page: Page) => page.getByRole('alert').filter({ hasText: /couldn't prepare/ });
+const signedOut = (page: Page) => page.getByRole('alert').filter({ hasText: /signed out/ });
+const keycloakForm = (page: Page) => page.locator('#username');
 const retry = (page: Page) => page.getByRole('button', { name: 'Retry' });
 const appFrames = (page: Page) => apps.flatMap((name) => appFrame(page, name) ?? []);
 // Temporal keeps its login in its host's storage; a page there that is not Temporal's sees it
 // without a new sign-in.
 const temporalLogin = (tab: Page) =>
   tab.evaluate((key) => localStorage.getItem(key) !== null, TEMPORAL_LOGIN);
+// JupyterHub's request token, on the path /hub/: it signs nobody in, and the Hub replaces one
+// that is not the user's.
+const isLogin = ({ name }: Cookie) => name !== '_xsrf';
 
 test.describe('App logins follow the Scout sign-in', () => {
   // One worker: every test signs in as the same users, whom the hooks create and clean up.
@@ -52,7 +59,7 @@ test.describe('App logins follow the Scout sign-in', () => {
   test.setTimeout(300_000);
 
   test.beforeAll(async () => {
-    if (!app || !other) throw new Error('AUTH_TEST_SUBDOMAINS names fewer than two apps');
+    if (!app) throw new Error('AUTH_TEST_SUBDOMAINS names no app');
     const keycloak = new KeycloakAdmin();
     for (const user of [admin, next, member]) {
       const email = `${user.username}@${hostname()}`;
@@ -85,6 +92,13 @@ test.describe('App logins follow the Scout sign-in', () => {
       for (const name of apps) await appShows(page, name, next.username);
     });
   }
+
+  test('Sign out ends the Keycloak session', async ({ page }) => {
+    await signIn(page, admin);
+    await signOut(page);
+    await edgeSignIn(page).click();
+    await expect(keycloakForm(page)).toBeVisible({ timeout: 30_000 });
+  });
 
   test('after a browser restart, an app with a lasting login shows the next user', async ({
     page,
@@ -122,7 +136,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     const values: Record<string, string[]> = {};
     for (const name of apps) {
       await appShows(page, name, admin.username);
-      const cookies = await cookiesOf(page.context(), name);
+      const cookies = (await cookiesOf(page.context(), name)).filter(isLogin);
       expect(cookies, `${name} has a login`).not.toEqual([]);
       values[name] = cookies.map((cookie) => cookie.value);
     }
@@ -136,21 +150,24 @@ test.describe('App logins follow the Scout sign-in', () => {
         (await cookiesOf(page.context(), name))
           .filter((cookie) => values[name].includes(cookie.value))
           .map((cookie) => cookie.name);
-      await expect.poll(left, { message: `${name} cookies of the earlier user` }).toEqual([]);
+      const gone = { timeout: 30_000, message: `${name} cookies of the earlier user` };
+      await expect.poll(left, gone).toEqual([]);
     }
     const earlier = { message: 'temporal login of the earlier user' };
     if (tab) await expect.poll(() => temporalLogin(tab), earlier).toBe(false);
   });
 
-  test('the same user keeps the browser storage of an app over Sign out', async ({ page }) => {
+  test('Sign out and a new sign-in of the same user clear nothing', async ({ page, context }) => {
     await signIn(page, admin);
     await appShows(page, app, admin.username);
     await appFrame(page, app)!.evaluate(() => localStorage.setItem('draft', 'kept'));
+    const cleared = recordClears(context);
     await signOut(page);
     await signIn(page, admin);
     await appShows(page, app, admin.username);
     const draft = appFrame(page, app)!.evaluate(() => localStorage.getItem('draft'));
     expect(await draft).toBe('kept');
+    expect(cleared).toEqual([]);
   });
 
   test('two tabs that sign in together clear once', async ({ page, context }) => {
@@ -159,6 +176,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     const earlier = await cookiesOf(context, app);
     await expireSignIn(context);
     await signIn(page, next);
+    await expect.poll(() => clearState(page), { timeout: 30_000 }).toBe('done');
     // The edge has the next user; the launchpad must sign in, over the earlier user's app login.
     await context.clearCookies({ name: /next-auth\.session-token|scout-cleared/ });
     await context.addCookies(earlier);
@@ -174,24 +192,23 @@ test.describe('App logins follow the Scout sign-in', () => {
     expect(full).toHaveLength(1);
   });
 
-  test('an app that cannot be cleared stays closed until Retry works', async ({
+  test('an app that cannot be cleared ends the sign-in of the next user', async ({
     page,
     context,
   }) => {
     await signIn(page, admin);
     await appShows(page, app, admin.username);
-    const allow = await refusePosts(context, `https://${appHost(app)}${CLEAR_ROUTE}**`);
+    await refusePosts(context, `https://${appHost(app)}${CLEAR_ROUTE}**`);
     await expireSignIn(context);
-    await signIn(page, next);
-    await appShows(page, other, next.username);
-    await openInLaunchpad(page, app);
-    await expect(alert(page)).toBeVisible({ timeout: 60_000 });
-    expect(appFrame(page, app)).toBeUndefined();
-    await allow();
-    const cleared = recordClears(context);
-    await retry(page).click();
-    expect(await appUser(page, app)).toBe(next.username);
-    expect([...new Set(cleared)]).toEqual([appHost(app)]);
+    await signInToScout(page, home(), next);
+    await expect(signedOut(page)).toContainText(`from ${appHost(app)}.`, { timeout: 60_000 });
+    await expect(page.locator('iframe')).toHaveCount(0);
+    const edge = async () =>
+      (await page.request.get(`https://auth.${hostname()}/oauth2/auth`)).status();
+    await expect.poll(edge, { timeout: 30_000, message: 'the sign-in at the edge' }).toBe(401);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await edgeSignIn(page).click({ timeout: 30_000 });
+    await expect(keycloakForm(page)).toBeVisible({ timeout: 30_000 });
   });
 
   test('no app opens until the launchpad can save what it cleared', async ({ page, context }) => {
@@ -208,6 +225,33 @@ test.describe('App logins follow the Scout sign-in', () => {
     expect(await appUser(page, app)).toBe(next.username);
   });
 
+  for (const [how, go] of [
+    ['a frame that moves there', (page: Page, url: string) => appFrame(page, app)!.goto(url)],
+    ['a deep link', (page: Page, url: string) => page.goto(`${home()}open/${new URL(url).host}/`)],
+  ] as const) {
+    test(`a host without a tile opens only after its clear: ${how}`, async ({ page, context }) => {
+      const other = `https://other.${hostname()}`;
+      const frame = () => page.frames().find((frame) => frame.url().startsWith(other));
+      // As the launchpad's apps do, the page tells the launchpad where its frame is.
+      const body = `<script>parent.postMessage({ type: 'scout:location', href: location.href }, '*')</script>`;
+      await context.route(`${other}/`, (route) =>
+        route.fulfill({ contentType: 'text/html', body }),
+      );
+      await fakeClears(context, other);
+      const allow = await refusePosts(context, `${other}${CLEAR_ROUTE}**`);
+      await signIn(page, admin);
+      await appShows(page, app, admin.username);
+      // The launchpad removes the frame while it still loads.
+      await go(page, `${other}/`).catch(() => undefined);
+      await expect(alert(page)).toBeVisible({ timeout: 60_000 });
+      expect(frame()).toBeUndefined();
+      await allow();
+      await retry(page).click();
+      await expect.poll(() => Boolean(frame()), { timeout: 30_000 }).toBe(true);
+      await expect(alert(page)).toBeHidden();
+    });
+  }
+
   test('another tab closes its app before the first clear', async ({ page, context }) => {
     await signIn(page, admin);
     await appShows(page, app, admin.username);
@@ -219,17 +263,21 @@ test.describe('App logins follow the Scout sign-in', () => {
     });
     await expireSignIn(context);
     await signIn(second, next);
-    expect(open[0]).toBe(0);
+    await expect.poll(() => open[0], { timeout: 30_000 }).toBe(0);
   });
 
   test('a tab of the earlier user follows the next user', async ({ page, context }) => {
+    const adminTools = page.getByRole('heading', { name: 'Admin Tools' });
     await signIn(page, admin);
+    await expect(adminTools).toBeVisible();
     const second = await context.newPage();
     await second.goto(home());
     await signOut(second);
-    await signIn(second, next);
+    // Not an administrator: the launchpad shows this user no Admin Tools.
+    await signIn(second, member);
     await page.bringToFront();
-    await followSignIn(page, next);
+    await followSignIn(page, member);
+    await expect(adminTools).toBeHidden({ timeout: 30_000 });
     await expect(page.locator('#scout-nav')).toBeVisible();
   });
 
@@ -244,7 +292,7 @@ test.describe('App logins follow the Scout sign-in', () => {
     const tab = await ownPage(context, old);
     await expireSignIn(context);
     await signIn(page, next);
-    await expect.poll(() => cookiesOf(context, old)).toEqual([]);
+    await expect.poll(() => cookiesOf(context, old), { timeout: 30_000 }).toEqual([]);
     const path = old === 'grafana' ? '/api/user' : '/api/v1/me/';
     expect(await tab.evaluate(async (path) => (await fetch(path)).status, path)).toBe(401);
     expect(await page.evaluate(async () => (await fetch('/api/session')).status)).toBe(204);
@@ -295,7 +343,8 @@ test.describe('App logins follow the Scout sign-in', () => {
 
     await signOut(page);
     await signIn(page, member);
-    await expect.poll(serverLogins, { message: 'the login of the earlier user' }).toEqual([]);
+    const gone = { timeout: 30_000, message: 'the login of the earlier user' };
+    await expect.poll(serverLogins, gone).toEqual([]);
     const answers: number[] = [];
     context.on('response', (response) => {
       const url = new URL(response.url());

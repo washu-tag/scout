@@ -17,14 +17,11 @@ import {
   parseReport,
   type ClearMarker,
   type ClearState,
-  type ClearTarget,
 } from '@/lib/clearState';
 import { REAUTH_REQUIRED } from '@/lib/keycloakToken';
 import { MARKER_TOO_LARGE, NO_EDGE_USER, USER_MISMATCH } from '@/lib/sessionRecovery';
 
 export const dynamic = 'force-dynamic';
-
-const LOGGED_HOSTS = 20;
 
 const empty = (status: number) => new NextResponse(null, { status });
 
@@ -34,44 +31,31 @@ async function withMarker(response: NextResponse, marker: ClearMarker) {
 }
 
 // The user a clear is for, or the answer that refuses the request.
-function clearUser(req: NextRequest, signin: boolean, session?: string): string | NextResponse {
+function clearUser(req: NextRequest, session?: string): string | NextResponse {
   const edge = edgeIdentity(req);
   if (!edge) {
     warnEdgeUserMissing();
     return empty(NO_EDGE_USER);
   }
-  if (signin) return edge;
   if (!session) return empty(REAUTH_REQUIRED);
   return edge === session ? session : empty(USER_MISMATCH);
-}
-
-function logFailed(targets: ClearTarget[]): void {
-  if (targets.length === 0) return;
-  const hosts = targets.slice(0, LOGGED_HOSTS).map(({ host }) => host);
-  const more = targets.length - hosts.length;
-  console.warn(`app logins not cleared: ${hosts.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
 }
 
 // Which app logins this browser may still hold for another sign-in (ADR 0051).
 export async function GET(req: NextRequest) {
   if (!clearsAppLogins()) {
-    const off: ClearState = { state: 'off', clean: [], targets: [], all: [], notebooks: [] };
+    const off: ClearState = { state: 'off', full: false, clean: [], targets: [] };
     return NextResponse.json(off, { headers: { 'Cache-Control': 'no-store' } });
   }
   const launchpad = launchpadOrigin();
   if (!launchpad) return empty(404);
-  const signin = req.nextUrl.searchParams.get('signin') === '1';
   const { session, username, marker } = await readRequest(req);
-  const user = clearUser(req, signin, session);
+  const user = clearUser(req, session);
   if (typeof user !== 'string') return user;
 
   const context = await clearContext(launchpad);
-  const result = clearState(marker, user, signin, context, signin ? undefined : username);
-  const response = NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
-  if (!signin && marker && result.state !== 'needed' && username && marker.username !== username) {
-    return withMarker(response, { ...marker, username });
-  }
-  return response;
+  const result = clearState(marker, user, context, username);
+  return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(req: NextRequest) {
@@ -82,15 +66,14 @@ export async function POST(req: NextRequest) {
   const context = await clearContext(launchpad);
   const unframed = unframedHosts();
   const clearable = (host: string) => isClearableHost(host, launchpad.hostname, unframed);
-  const report = parseReport(await req.json().catch(() => null), clearable, marker, context);
+  const body = await req.json().catch(() => null);
+  const report = parseReport(body, clearable);
   if (!report) return empty(400);
-  const user = clearUser(req, report.signin, session);
+  const user = clearUser(req, session);
   if (typeof user !== 'string') return user;
 
-  logFailed(report.failed);
-  const own = report.signin ? undefined : username;
-  const next = markerAfterClear(marker, user, own, report, context);
-  if (next === 'other-user') return empty(USER_MISMATCH);
+  const next = markerAfterClear(marker, user, username, report, context);
+  if (next === 'other-user' || next === 'incomplete') return empty(USER_MISMATCH);
   if (next === 'too-large') {
     console.error('clear marker too large: no app opens');
     return empty(MARKER_TOO_LARGE);

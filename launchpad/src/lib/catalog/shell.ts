@@ -282,8 +282,7 @@ function canAskToOpen(launchpad: URL, origin: string): boolean {
 // subdomain of it, and a chip owns `href`. `href` may also be the launchpad's own
 // address for a chip's page, /app/<id>/<page>, so an app can link to another by id
 // without knowing its host. A sandboxed chip's origin can't ask: its pages may run
-// content the app didn't write. The frame URL is on the chip's own host: from a
-// subdomain of it (a JupyterHub user's server), only the path travels.
+// content the app didn't write.
 export function openRequest(
   sections: ShellSection[],
   launchpad: URL,
@@ -300,9 +299,7 @@ export function openRequest(
   const chip = own ? embeddedChip(sections, own[1]) : chipForUrl(sections, url);
   const page = own && chip ? frameUrl(chip, deepPath(chip.id, url)) : url.href;
   const address = chip ? shellLocation(chip, page) : null;
-  if (!chip || !address) return null;
-  const { pathname, search, hash } = url;
-  return { chip, address, href: own ? page : frameUrl(chip, `${pathname}${search}${hash}`) };
+  return chip && address ? { chip, address, href: page } : null;
 }
 
 // The most recently used app ids, newest last, at most `max`.

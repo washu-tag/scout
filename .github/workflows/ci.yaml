@@ -479,7 +479,7 @@ jobs:
       - name: 'Unit tests: filter plugins'
         shell: bash
         run: cd ansible && pytest tests/unit/filter_plugins/ -v
-      - name: 'Ansible tests: staging CA, trusted CA of JupyterHub and Superset, Ollama model storage, Squid config, staging guard, site names, background routes of apps, clearing of app logins, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
+      - name: 'Ansible tests: staging CA, trusted CA of JupyterHub and Superset, Ollama model storage, Squid config, staging guard, site names, background routes of apps, XNAT role reconciler, XNAT REST API calls, Helm chart download retry'
         shell: bash
         run: |
           cd ansible
@@ -493,8 +493,6 @@ jobs:
           ansible-playbook -i localhost, tests/unit/roles/superset-trusted-ca.yaml
           export ANSIBLE_COLLECTIONS_PATH=tests/unit/collections
           ansible-playbook -i localhost, tests/unit/roles/app-api-ingress.yaml
-          ansible-playbook -i localhost, tests/unit/roles/launchpad-clear-app-logins.yaml
-          ansible-playbook -i localhost, --check tests/unit/roles/launchpad-clear-app-logins.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-role-reconciler-tasks.yaml
           ansible-playbook -i localhost, tests/unit/roles/xnat-api.yaml

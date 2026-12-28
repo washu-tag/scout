@@ -1,0 +1,34 @@
+# A page load of an app host opens in the launchpad (ADR 0042), which clears the host first.
+# A load balancer rule takes five condition values: the host, the path, the method,
+# Sec-Fetch-Dest and one Sec-Fetch-Site value. So there is one action for each Sec-Fetch-Site
+# value, and the rules that use them name the host.
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1actions.open-in-launchpad-none
+  value: >-
+    {"type":"redirect","redirectConfig":{"protocol":"HTTPS","port":"443","host":"${server_hostname}","path":"/open/#{host}/#{path}","query":"#{query}","statusCode":"HTTP_302"}}
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1conditions.open-in-launchpad-none
+  value: >-
+    [{"field":"http-request-method","httpRequestMethodConfig":{"values":["GET"]}},
+    {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Dest","values":["document"]}},
+    {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Site","values":["none"]}}]
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1actions.open-in-launchpad-cross-site
+  value: >-
+    {"type":"redirect","redirectConfig":{"protocol":"HTTPS","port":"443","host":"${server_hostname}","path":"/open/#{host}/#{path}","query":"#{query}","statusCode":"HTTP_302"}}
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1conditions.open-in-launchpad-cross-site
+  value: >-
+    [{"field":"http-request-method","httpRequestMethodConfig":{"values":["GET"]}},
+    {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Dest","values":["document"]}},
+    {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Site","values":["cross-site"]}}]
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1actions.open-in-launchpad-same-site
+  value: >-
+    {"type":"redirect","redirectConfig":{"protocol":"HTTPS","port":"443","host":"${server_hostname}","path":"/open/#{host}/#{path}","query":"#{query}","statusCode":"HTTP_302"}}
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1conditions.open-in-launchpad-same-site
+  value: >-
+    [{"field":"http-request-method","httpRequestMethodConfig":{"values":["GET"]}},
+    {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Dest","values":["document"]}},
+    {"field":"http-header","httpHeaderConfig":{"httpHeaderName":"Sec-Fetch-Site","values":["same-site"]}}]

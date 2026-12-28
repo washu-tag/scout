@@ -146,8 +146,8 @@ TESTS=(
   minio GET /browser/ 401 "MinIO browser UI"
   minio GET /browser/lake/hl7 401 "MinIO browser HL7 bucket"
 
-  # Clear route of the app hosts (ADR 0051); 401 where launchpad_clear_login_route is false
-  superset GET "/.scout/clear-login?probe=1" 200 "Clear route answers without a sign-in"
+  # Clear route of the app hosts (ADR 0051). POST@launchpad: a POST with the launchpad's Origin.
+  superset POST@launchpad /.scout/clear-login 200 "Clear route answers without a sign-in"
   superset POST /.scout/clear-login 403 "Clear route refuses a POST without Origin"
   "" GET /.scout/clear-login 401 "No clear route on the launchpad host"
 
@@ -224,12 +224,19 @@ run_test() {
 
   TOTAL=$((TOTAL + 1))
 
+  local origin=()
+  if [[ "$method" == POST@launchpad ]]; then
+    method=POST
+    origin=(-H "Origin: https://${HOSTNAME}")
+  fi
+
   # Run curl — capture status code and redirect URL
   local output
   local exit_code=0
   output=$(curl -s -o /dev/null \
     -w '%{http_code}\n%{redirect_url}' \
     -X "$method" \
+    ${origin[@]+"${origin[@]}"} \
     --max-redirs 0 \
     -m "$TIMEOUT" \
     "$url" 2>/dev/null) || exit_code=$?

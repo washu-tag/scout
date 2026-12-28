@@ -5,9 +5,12 @@ import type { JWT } from 'next-auth/jwt';
 // swallow this "re-authenticate me" signal before the launchpad UI sees it.
 export const REAUTH_REQUIRED = 440;
 
-export function tokenRequest(path: string, params: Record<string, string>) {
+const LOGOUT_TIMEOUT_MS = 3_000;
+
+export function tokenRequest(path: string, params: Record<string, string>, signal?: AbortSignal) {
   return fetch(`${process.env.KEYCLOAK_ISSUER}/protocol/openid-connect/${path}`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       client_id: process.env.KEYCLOAK_CLIENT_ID ?? '',
@@ -61,4 +64,15 @@ export async function ssoSessionActive(jwt: JWT): Promise<boolean | null> {
   }
   const data = (await res.json()) as { active?: boolean };
   return data.active === true;
+}
+
+// Ends the SSO session behind the refresh token, for every browser and app that uses it.
+// Keycloak answers 400 for a session that is over already.
+export async function endSsoSession(refreshToken: string): Promise<void> {
+  const res = await tokenRequest(
+    'logout',
+    { refresh_token: refreshToken },
+    AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
+  ).catch(() => null);
+  if (!res || res.status >= 500) console.warn('Keycloak did not end the session');
 }

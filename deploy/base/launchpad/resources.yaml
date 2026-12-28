@@ -83,12 +83,6 @@ spec:
         issuer: '${keycloak_realm_url}'
       nextAuthUrl: 'https://${server_hostname}/api/auth'
       existingNextAuthSecret: launchpad-nextauth-secret
-      # Login cookies without a __Host- name. An app stays closed while its cookie still arrives
-      # after a clear.
-      appCookies:
-        - { host: 'minio.${server_hostname}', name: token, path: / }
-        - { host: 'temporal.${server_hostname}', name: refresh, path: / }
-        - { host: 'temporal.${server_hostname}', name: user0, path: / }
       # 8h SSO lifetime: the next-auth cookie can't outlive the refresh token it carries.
       sessionMaxAge: 28800
       # oauth2ProxySignOutUrl is per mode (edge.yaml): oauth2-proxy sign-out on-prem,

@@ -1,4 +1,4 @@
-import { FrameLocator, Page } from '@playwright/test';
+import { expect, FrameLocator, Page } from '@playwright/test';
 
 export interface TestUser {
   username: string;
@@ -56,19 +56,28 @@ async function acceptScoutTermsIfPresent(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded', { timeout: 30000 });
 }
 
+/** Whether the launchpad has cleared this browser's app logins: off, clear or done (ADR 0051). */
+export function clearState(page: Page): Promise<string | undefined> {
+  return page
+    .evaluate(async () => (await (await fetch('/api/clear-state')).json()).state)
+    .catch(() => undefined);
+}
+
 /**
  * Load a service page in a frame on the launchpad's home page.
  *
  * A top-level load of a service URL opens in the launchpad (ADR 0042), which frames only
  * chips the user's audience allows, so a non-admin never reaches an admin service that
  * way. A frame load reaches the service directly. The home page is loaded first so that
- * no redirect still under way replaces the page and its frame.
+ * no redirect still under way replaces the page and its frame. The frame waits for the
+ * launchpad's clear after a change of user, which would remove the login the frame stores.
  */
 export async function openInFrame(page: Page, url: string): Promise<FrameLocator> {
   const home = `https://${process.env.SCOUT_HOSTNAME}/`;
   await page.goto(home, { waitUntil: 'domcontentloaded' });
   await page.waitForURL(home, { timeout: 60000 });
   await page.locator('#scout-nav').waitFor({ timeout: 60000 });
+  await expect.poll(() => clearState(page), { timeout: 60000 }).toMatch(/^(done|off)$/);
   await page.evaluate((src) => {
     const frame = document.createElement('iframe');
     frame.id = 'service-under-test';

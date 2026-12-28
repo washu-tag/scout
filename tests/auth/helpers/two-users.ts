@@ -31,23 +31,28 @@ export async function cleanUpUsers(
 }
 
 /** The button of the sign-in page that the edge shows to a visitor without a Scout sign-in. */
-const edgeSignIn = (page: Page) => page.locator('form[action*="/oauth2/start"] button').first();
+export const edgeSignIn = (page: Page) =>
+  page.locator('form[action*="/oauth2/start"] button').first();
 
-/** Whether the launchpad's and the edge's sign-in are both this user's. */
+/** Whether the launchpad shows, and its and the edge's sign-in are both this user's. */
 async function signedInAs(page: Page, username: string): Promise<boolean> {
   if (new URL(page.url()).host !== hostname()) return false;
   return page
     .evaluate(async (username) => {
       const edge = await fetch('/api/session', { redirect: 'manual' });
       const session = await (await fetch('/api/auth/session')).json();
-      return edge.ok && session.user?.username === username;
+      const shows = document.querySelector('#scout-nav') !== null;
+      return shows && edge.ok && session.user?.username === username;
     }, username)
     .catch(() => false);
 }
 
 /** Go to a Scout page and sign in there, however often Scout asks, until the launchpad shows. */
 export async function signIn(page: Page, user: TestUser, url = home()): Promise<void> {
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  // WebKit cancels this load when the launchpad reloads its page over an expired sign-in.
+  await expect(async () => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+  }).toPass({ timeout: 60_000 });
   await followSignIn(page, user);
 }
 
@@ -81,7 +86,6 @@ export async function signOut(page: Page): Promise<void> {
     await item.click({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await edgeSignIn(page).waitFor({ timeout: 30_000 });
-  await forgetKeycloak(page.context());
 }
 
 /** What an expired sign-in leaves: the apps' logins and the clear marker, but no Scout session. */
@@ -118,8 +122,8 @@ export function recordClears(context: BrowserContext): string[] {
 }
 
 /** Answer every clear as if it had worked, without removing anything. */
-export async function fakeClears(context: BrowserContext): Promise<void> {
-  await context.route(`**${CLEAR_ROUTE}**`, (route) => {
+export async function fakeClears(context: BrowserContext, origin = '**'): Promise<void> {
+  await context.route(`${origin}${CLEAR_ROUTE}**`, (route) => {
     if (route.request().method() === 'POST') {
       return route.fulfill({
         json: { cleared: true },

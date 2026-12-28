@@ -436,12 +436,12 @@ k3s_cluster:
     # launchpad_imaging_group_title: Imaging
     # launchpad_imaging_group_description: Imaging platforms and data retrieval
     #
-    # The launchpad clears each app's own login from the browser before a user signs in
-    # (docs: operate/inventory.md, App Logins on a Shared Browser). To turn clearing off:
+    # The launchpad clears the apps' own logins from a browser after a sign-in by another
+    # user (docs: operate/inventory.md, App Logins on a Shared Browser). To turn clearing off:
     # launchpad_clear_app_logins: false
     # The JupyterHubs whose logins the launchpad clears; [] for a site without JupyterHub:
     # launchpad_jupyter_hubs:
-    #   - { host: 'jupyter.{{ server_hostname }}', basePath: /, userHosts: true }
+    #   - { host: 'jupyter.{{ server_hostname }}', userHosts: true }
 
     #---------------------------------------------------------------------------
     # XNAT (optional — disabled by default)

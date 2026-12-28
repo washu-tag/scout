@@ -4,8 +4,7 @@ import { resolveHref } from './catalog/assemble';
 import { loadCatalog } from './catalog/load';
 import type { Catalog, ChipLink } from './catalog/types';
 import { unframedHosts } from './catalog/request';
-import { clearHosts, isClearableHost, jupyterHubs } from './clearLogin';
-import { markersSince } from './clearSettings';
+import { isClearableHost, jupyterHubs } from './clearLogin';
 import type { ClearContext, ClearMarker } from './clearState';
 
 const MARKER_COOKIE = '__Host-scout-cleared';
@@ -85,8 +84,10 @@ async function readMarker(token: string | undefined): Promise<ClearMarker | null
     });
     if (content?.v !== 1) return null;
     const marker = content as unknown as ClearMarker;
-    const since = markersSince(process.env.LAUNCHPAD_CLEAR_MARKERS_SINCE);
-    return marker.clearedAt < since ? null : marker;
+    // A marker from before this time counts as missing: apps may have been used since without
+    // a clear. So does every marker while the setting is not a time.
+    const setting = process.env.LAUNCHPAD_CLEAR_MARKERS_SINCE;
+    return marker.clearedAt >= (setting ? Date.parse(setting) : 0) ? marker : null;
   } catch {
     return null;
   }
@@ -95,9 +96,9 @@ async function readMarker(token: string | undefined): Promise<ClearMarker | null
 export async function markerCookie(marker: ClearMarker | null): Promise<string> {
   const attributes = 'Path=/; HttpOnly; Secure; SameSite=Lax';
   if (!marker) return `${MARKER_COOKIE}=; ${attributes}; Max-Age=0`;
-  const { v, user, username, clearedAt, clean, pending } = marker;
+  const { v, user, username, clearedAt, clean } = marker;
   const value = await encode({
-    token: { v, user, username, clearedAt, clean, pending },
+    token: { v, user, username, clearedAt, clean },
     secret: process.env.NEXTAUTH_SECRET!,
     salt: MARKER_SALT,
     maxAge: MARKER_MAX_AGE,
@@ -118,12 +119,7 @@ export function catalogHosts(catalog: Catalog, launchpad: URL, unframed: string[
 export async function clearContext(launchpad: URL): Promise<ClearContext> {
   return {
     launchpadHost: launchpad.hostname,
-    catalogHosts: [
-      ...new Set([
-        ...catalogHosts(await loadCatalog(), launchpad, unframedHosts()),
-        ...clearHosts(process.env.LAUNCHPAD_CLEAR_HOSTS),
-      ]),
-    ],
+    catalogHosts: catalogHosts(await loadCatalog(), launchpad, unframedHosts()),
     hubs: jupyterHubs(process.env.LAUNCHPAD_JUPYTER_HUBS),
     now: Date.now(),
   };

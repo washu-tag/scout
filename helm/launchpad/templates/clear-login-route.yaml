@@ -1,19 +1,15 @@
 {{- /*
 Sends /.scout/clear-login of every app host to the launchpad, which clears that host's app
-logins there (ADR 0051). No middleware: the path must answer when nobody is signed in.
+logins there (ADR 0051). No middleware: the launchpad checks the Origin of the request itself,
+and an answer only expires cookies in the browser that asks.
+Its priority is above every other router of an app host (open-in-launchpad: 10000).
 */ -}}
 {{- if eq (toString .Values.clearLoginRoute.enabled) "true" -}}
 {{- $route := .Values.clearLoginRoute -}}
-{{- $host := $route.host -}}
-{{- if and (not $host) .Values.ingress.hosts -}}
-{{- $host = (first .Values.ingress.hosts).host -}}
-{{- end -}}
-{{- if not $host -}}
-{{- fail "clearLoginRoute.enabled needs clearLoginRoute.host or an entry of ingress.hosts" -}}
-{{- end -}}
+{{- $host := required "clearLoginRoute.enabled needs clearLoginRoute.host" $route.host -}}
 {{- $request := "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))" -}}
 {{- $label := "^[a-z0-9-]+\\." -}}
-{{- $rules := list (printf "HostRegexp(`%s%s$`)%s && %s" $label ($host | replace "." "\\.") (include "launchpad.excludedHosts" .) $request) -}}
+{{- $rules := list (printf "HostRegexp(`%s%s$`) && %s" $label ($host | replace "." "\\.") $request) -}}
 {{- range .Values.auth.jupyterHubs -}}
 {{- if .userHosts -}}
 {{- $rules = append $rules (printf "HostRegexp(`%s%s$`) && %s" $label (.host | replace "." "\\.") $request) -}}
@@ -27,12 +23,12 @@ metadata:
     {{- include "launchpad.labels" . | nindent 4 }}
 spec:
   entryPoints:
-    {{- toYaml $route.entryPoints | nindent 4 }}
+    - websecure
   routes:
     {{- range $rules }}
     - kind: Rule
       match: {{ . | quote }}
-      priority: {{ $route.priority | int }}
+      priority: 20000
       services:
         - name: {{ include "launchpad.fullname" $ }}
           port: {{ $.Values.service.port }}
