@@ -5,6 +5,7 @@ import {
   cookieNames,
   expiredCookies,
   isClearableHost,
+  clearHosts,
   jupyterHubs,
   jupyterUserLabel,
   type JupyterHub,
@@ -115,6 +116,7 @@ describe('list settings', () => {
   const badCookies = ['{', '{}', '[1]', cookie({ name: 'a b' }), cookie({ path: '/; Domain=x' })];
   const settings: [string, (setting?: string) => unknown[], unknown[], string[]][] = [
     ['LAUNCHPAD_APP_COOKIES', appCookies, [REFRESH], badCookies],
+    ['LAUNCHPAD_CLEAR_HOSTS', clearHosts, [HUB.host], ['{', '[1]', '["a b"]']],
     ['LAUNCHPAD_JUPYTER_HUBS', jupyterHubs, [HUB], ['{', '[{"host": 1}]']],
   ];
   for (const [name, read, good, bad] of settings) {

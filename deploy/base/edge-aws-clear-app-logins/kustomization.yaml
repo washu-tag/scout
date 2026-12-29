@@ -9,10 +9,16 @@ resources:
   - ../edge-aws
   - clear-login-superset.yaml
   - clear-login-temporal.yaml
+  - clear-login-jupyter.yaml
+  - clear-login-report-viewer.yaml
 patches:
-  - target: { kind: Ingress, name: (superset|temporal)-alb }
+  - target: { kind: Ingress, name: (superset|temporal|jupyter|report-viewer)-alb }
     path: open-in-launchpad.yaml
   - target: { kind: Ingress, name: superset-alb }
     path: superset-alb.yaml
   - target: { kind: Ingress, name: temporal-alb }
     path: temporal-alb.yaml
+  - target: { kind: Ingress, name: jupyter-alb }
+    path: jupyter-alb.yaml
+  - target: { kind: Ingress, name: report-viewer-alb }
+    path: report-viewer-alb.yaml

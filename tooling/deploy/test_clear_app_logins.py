@@ -1,12 +1,14 @@
 """Clearing of app logins (ADR 0051) as a GitOps site gets it: gen_cluster_vars, the Flux
 render of the launchpad with its per-mode edge values, then the launchpad chart."""
 
+import json
+
 import pytest
 import yaml
 
 from gen_cluster_vars import build, check
 from test_site_name_renders import helm_render, needs_flux_and_helm
-from test_valkey_endpoints import flux_render
+from test_valkey_endpoints import DEPLOY, flux_render
 
 KEY = "launchpad_clear_app_logins"
 MODES = [("on-prem", "true"), ("aws", "false")]
@@ -17,6 +19,7 @@ EDGE_USER = {
 SETTINGS = (
     "LAUNCHPAD_CLEAR_APP_LOGINS",
     "LAUNCHPAD_EDGE_USER_HEADER",
+    "LAUNCHPAD_CLEAR_HOSTS",
     "LAUNCHPAD_JUPYTER_HUBS",
     "LAUNCHPAD_APP_COOKIES",
 )
@@ -81,11 +84,33 @@ def test_the_launchpad_clears_as_cluster_vars_say(values, mode, site, clears):
     named = {"drop": (KEY,)} if site is None else {KEY: site}
     env, routes, notebooks_tile = launchpad(service_mode=mode, **named)
     switch = {"LAUNCHPAD_CLEAR_APP_LOGINS": "true"} if clears else {}
+    site_host = values["server_hostname"]
+    lists = {key: json.loads(env.pop(key)) for key in SETTINGS[2:] if key in env}
     assert env == {**switch, "LAUNCHPAD_EDGE_USER_HEADER": EDGE_USER[mode]}
-    # The bases list no JupyterHub, so the host of its tile could not be cleared.
-    assert notebooks_tile is not clears
+    on_prem = mode == "on-prem"
+    chat = {"name": "refresh_token", "path": "/api/v1/auths"}
+    assert lists == {
+        "LAUNCHPAD_JUPYTER_HUBS": [
+            {"host": f"jupyter.{site_host}", "userHosts": on_prem}
+        ],
+        "LAUNCHPAD_APP_COOKIES": [{"host": f"chat.{site_host}", **chat}],
+        **(
+            {} if on_prem else {"LAUNCHPAD_CLEAR_HOSTS": [f"report-viewer.{site_host}"]}
+        ),
+    }
+    assert notebooks_tile is True
 
-    assert len(routes) == (mode == "on-prem")
+    assert len(routes) == on_prem
     for route in routes:
-        (rule,) = route["spec"]["routes"]
-        assert values["server_hostname"].replace(".", "\\.") + "$" in rule["match"]
+        rules = [rule["match"] for rule in route["spec"]["routes"]]
+        hosts = [site_host, f"jupyter.{site_host}"]
+        assert len(rules) == len(hosts)
+        for match, host in zip(rules, hosts):
+            assert "\\." + host.replace(".", "\\.") + "$" in match
+
+
+def test_the_listed_jupyterhub_runs_with_cookies_that_the_launchpad_can_clear():
+    docs = yaml.safe_load_all((DEPLOY / "base/jupyter/resources.yaml").read_text())
+    release = next(d for d in docs if d["kind"] == "HelmRelease")
+    hub = release["spec"]["values"]["hub"]["config"]["JupyterHub"]
+    assert hub["cookie_host_prefix_enabled"] is True

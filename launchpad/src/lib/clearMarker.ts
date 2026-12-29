@@ -4,7 +4,7 @@ import { resolveHref } from './catalog/assemble';
 import { loadCatalog } from './catalog/load';
 import type { Catalog, ChipLink } from './catalog/types';
 import { unframedHosts } from './catalog/request';
-import { isClearableHost, jupyterHubs } from './clearLogin';
+import { clearHosts, isClearableHost, jupyterHubs } from './clearLogin';
 import type { ClearContext, ClearMarker } from './clearState';
 
 const MARKER_COOKIE = '__Host-scout-cleared';
@@ -119,7 +119,10 @@ export function catalogHosts(catalog: Catalog, launchpad: URL, unframed: string[
 export async function clearContext(launchpad: URL): Promise<ClearContext> {
   return {
     launchpadHost: launchpad.hostname,
-    catalogHosts: catalogHosts(await loadCatalog(), launchpad, unframedHosts()),
+    appHosts: [
+      ...catalogHosts(await loadCatalog(), launchpad, unframedHosts()),
+      ...clearHosts(process.env.LAUNCHPAD_CLEAR_HOSTS),
+    ],
     hubs: jupyterHubs(process.env.LAUNCHPAD_JUPYTER_HUBS),
     now: Date.now(),
   };

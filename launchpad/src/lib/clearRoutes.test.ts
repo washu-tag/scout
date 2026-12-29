@@ -136,6 +136,13 @@ describe('/api/clear-state', () => {
     assert.ok(!JSON.stringify(body).includes('Monitor'));
   });
 
+  it('names a listed host that has no tile', async () => {
+    process.env.LAUNCHPAD_CLEAR_HOSTS = '["report-viewer.scout.test"]';
+    const { body } = await read(alice);
+    assert.deepStrictEqual(body?.targets, [grafana, tool, extra, 'report-viewer.scout.test']);
+    assert.strictEqual((await send(full, alice)).status, 409, 'a report without it');
+  });
+
   it('follows two users of one browser, with the notebook hosts of both', async () => {
     process.env.LAUNCHPAD_JUPYTER_HUBS = '[{"host":"nb.scout.test","userHosts":true}]';
     const notebook = (user: string) => `${user}.nb.scout.test`;
@@ -551,7 +558,7 @@ describe('clearMarker', () => {
   });
 
   it('fits the largest marker into a cookie', async () => {
-    const context = { launchpadHost: 'scout.test', catalogHosts: [], hubs: [], now: Date.now() };
+    const context = { launchpadHost: 'scout.test', appHosts: [], hubs: [], now: Date.now() };
     const clean = Array.from({ length: 20 }, (_, i) => `${i}`.padStart(118, 'x'));
     const old = { v: 1 as const, user: 'a', clearedAt: 0, clean };
     const marker = markerAfterClear(old, 'a', 'a', { full: false, cleared: [] }, context);

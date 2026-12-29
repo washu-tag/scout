@@ -20,7 +20,19 @@ needs_flux = pytest.mark.skipif(
     shutil.which("flux") is None, reason="flux required; validate-deploy installs it"
 )
 ALB = "alb.ingress.kubernetes.io/"
-CLASSES = {"superset_alb_class": "superset-lb", "temporal_alb_class": "temporal-lb"}
+APPS = {
+    "superset": ("superset", 8088),
+    "temporal": ("temporal-web", 8080),
+    "jupyter": ("proxy-public", 80),
+    "report-viewer": ("report-viewer", 8000),
+}
+
+
+def class_key(app):
+    return app.replace("-", "_") + "_alb_class"
+
+
+CLASSES = {class_key(app): f"{app}-lb" for app in APPS}
 SITE = {
     "service_mode": "aws",
     "alb_group_name": "site",
@@ -43,11 +55,9 @@ ROOT = {
         ],
     },
 }
-APPS = {"superset": ("superset", 8088), "temporal": ("temporal-web", 8080)}
-# Superset stays in the group of the launchpad and Keycloak. Temporal's listener policy
-# covers its whole load balancer, so it has a group of its own.
-GROUPS = {"superset": "{}", "temporal": "{}-temporal"}
-NO_NAME = {"superset": "scout-superset", "temporal": "scout-temporal"}
+# Superset stays in the group of the launchpad and Keycloak; the others have one of their own.
+GROUPS = {app: "{}" if app == "superset" else "{}-" + app for app in APPS}
+NO_NAME = {app: f"scout-{app}" for app in APPS}
 SITES = ["none", "cross-site", "same-site"]
 
 
@@ -149,7 +159,7 @@ def test_the_clear_route_shares_the_load_balancer_of_the_app(app, site, group, c
         assert annotation(clear, key) == annotation(page, key) is not None
     want = GROUPS[app].format(group) if group else NO_NAME[app]
     assert annotation(clear, "group.name") == want
-    want = classes[f"{app}_alb_class"] if classes else "alb"
+    want = classes[class_key(app)] if classes else "alb"
     assert page["spec"]["ingressClassName"] == clear["spec"]["ingressClassName"] == want
     # The clear route comes before the rules of the app's Ingress.
     assert int(annotation(clear, "group.order")) < int(

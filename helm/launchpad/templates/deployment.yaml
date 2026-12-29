@@ -78,6 +78,10 @@ spec:
             - name: LAUNCHPAD_EDGE_USER_HEADER
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.auth.clearHosts }}
+            - name: LAUNCHPAD_CLEAR_HOSTS
+              value: {{ toJson .Values.auth.clearHosts | quote }}
+            {{- end }}
             {{- if .Values.auth.jupyterHubs }}
             - name: LAUNCHPAD_JUPYTER_HUBS
               value: {{ toJson .Values.auth.jupyterHubs | quote }}

@@ -25,3 +25,4 @@ spec:
     - name: oauth2-proxy
     - name: scout-analytics-foundation
     - name: scout-extractor-foundation
+    - name: monitoring-foundation

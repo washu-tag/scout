@@ -13,7 +13,7 @@ const NOW = 1_800_000_000_000;
 const DAY = 24 * 3600_000;
 const context: ClearContext = {
   launchpadHost: 'scout.test',
-  catalogHosts: ['grafana.scout.test', 'jupyter.scout.test'],
+  appHosts: ['grafana.scout.test', 'jupyter.scout.test'],
   hubs: [{ host: 'jupyter.scout.test', userHosts: true }],
   now: NOW,
 };
@@ -170,9 +170,9 @@ describe('markerAfterClear', () => {
   });
 
   it('gives no marker when the catalog hosts alone are too long', () => {
-    const catalogHosts = Array.from({ length: 200 }, (_, i) => `catalog-host-${i}.scout.test`);
-    const clean = catalogHosts.map((host) => host.replace('.scout.test', ''));
-    const large = { ...context, catalogHosts };
+    const appHosts = Array.from({ length: 200 }, (_, i) => `catalog-host-${i}.scout.test`);
+    const clean = appHosts.map((host) => host.replace('.scout.test', ''));
+    const large = { ...context, appHosts };
     assert.strictEqual(
       markerAfterClear({ ...alice, clean }, 'alice', 'alice', report({ full: false }), large),
       'too-large',

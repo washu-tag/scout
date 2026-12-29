@@ -187,6 +187,9 @@ spec:
           auto_login: true
         JupyterHub:
           authenticator_class: 'oauthenticator.generic.GenericOAuthenticator'
+          # Every login cookie of the hub and of a notebook server then has the path /, so the
+          # launchpad's clear route receives and expires it (ADR 0051).
+          cookie_host_prefix_enabled: true
         GenericOAuthenticator:
           login_service: 'Keycloak'
           client_id: 'jupyterhub'

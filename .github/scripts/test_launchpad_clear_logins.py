@@ -8,6 +8,7 @@ import yaml
 
 BASE = {"catalog": {"discovery": {"image": {"tag": "test"}}}}
 LISTS = {
+    "clearHosts": ["report-viewer.scout.example.com"],
     "jupyterHubs": [{"host": "jupyter.scout.example.com", "userHosts": True}],
     "appCookies": [
         {"host": "chat.scout.example.com", "name": "refresh_token", "path": "/x"}
@@ -17,6 +18,7 @@ ON = {"clearAppLogins": True, "edgeUserHeader": "X-User"}
 NAMES = [
     "LAUNCHPAD_CLEAR_APP_LOGINS",
     "LAUNCHPAD_EDGE_USER_HEADER",
+    "LAUNCHPAD_CLEAR_HOSTS",
     "LAUNCHPAD_JUPYTER_HUBS",
     "LAUNCHPAD_APP_COOKIES",
     "LAUNCHPAD_CLEAR_MARKERS_SINCE",
@@ -55,6 +57,7 @@ def test_all_settings_reach_the_server(tmp_path):
     assert list(got) == NAMES
     assert got["LAUNCHPAD_CLEAR_APP_LOGINS"] == "true"
     assert got["LAUNCHPAD_EDGE_USER_HEADER"] == "X-User"
+    assert json.loads(got["LAUNCHPAD_CLEAR_HOSTS"]) == LISTS["clearHosts"]
     assert json.loads(got["LAUNCHPAD_JUPYTER_HUBS"]) == LISTS["jupyterHubs"]
     assert json.loads(got["LAUNCHPAD_APP_COOKIES"]) == LISTS["appCookies"]
     assert got["LAUNCHPAD_CLEAR_MARKERS_SINCE"] == since
