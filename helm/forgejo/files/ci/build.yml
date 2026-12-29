@@ -16,6 +16,10 @@
 # the root one, else binder/ or .binder/'s with the repo root as context. A repo with none
 # is built with repo2docker (requirements.txt, environment.yml, apt.txt, postBuild, ...).
 # An xnat-command.json goes into the image as its org.nrg.commands label, for XNAT.
+# Scout's checks (the runner chart's files/checks) run on the repo before the build and on
+# the built image before the push. They stop the build on an XNAT command XNAT would
+# reject, or on files that look like patient data or secrets and aren't listed in the
+# repo's .scout-build-allow.
 # Every build gets a fresh runner, so the image carries its own layer cache for the next build.
 on:
   workflow_call:
@@ -42,6 +46,12 @@ jobs:
           git -C src checkout -q FETCH_HEAD
           mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' "$host" "$(printf '%s:%s' "$OWNER" "$REGISTRY_TOKEN" | base64 | tr -d '\n')" > ~/.docker/config.json
+          echo "checking the repo"
+          checks=$(mktemp -d)
+          cp -L /opt/scout-build/checks/* "$checks"
+          buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=src --local dockerfile="$checks" \
+            --local tools="$checks" --opt context:tools=local:tools --opt target=repo \
+            || { echo "Scout's checks failed: fix the errors above"; exit 1; }
           set --
           for arg in PIP_INDEX_URL PIP_TRUSTED_HOST CONDA_CHANNEL_ALIAS APT_MIRROR APT_SECURITY_MIRROR; do
             eval "value=\${$arg:-}"
@@ -77,12 +87,37 @@ jobs:
           set -- "$@" --import-cache "type=registry,ref=$image" --export-cache type=inline
           [ "$GITHUB_REF_NAME" = main ] || set -- "$@" --import-cache "type=registry,ref=${image%:*}:main"
           set -- "$@" --opt "build-arg:SOURCE_DATE_EPOCH=$(git -C src log -1 --format=%ct)"
+          buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$context" --local dockerfile="$dockerfile" "$@" \
+            --output type=oci,dest=built,tar=false --metadata-file built.json
+          digest=$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' built.json)
+          echo "checking the image"
+          meta=$(mktemp -d)
+          mkdir "$meta/blobs"
+          cp built/index.json "$meta"
+          find built/blobs -type f -size -1024k -exec cp {} "$meta/blobs" \;
+          [ ! -f src/.scout-build-allow ] || cp src/.scout-build-allow "$meta"
+          empty=$(mktemp -d)
+          base=$(awk -f "$checks/base.awk" "$dockerfile/Dockerfile")
+          basectx=local:base
+          [ -z "$base" ] || { basectx="docker-image://$base"; echo "leaving out files the same as in $base"; }
+          buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$meta" --local dockerfile="$checks" \
+            --local tools="$checks" --local meta="$meta" --local base="$empty" --opt context:tools=local:tools \
+            --opt context:meta=local:meta --opt "context:base=$basectx" \
+            --oci-layout "built=$PWD/built" --opt "context:built=oci-layout://built@$digest" --opt target=image \
+            || { echo "Scout's checks failed: fix the errors above"; exit 1; }
+          rm -rf built
+          echo "checked $digest; pushing it"
           push() {
             name=$1
             shift
             buildctl-daemonless.sh build --frontend dockerfile.v0 --local context="$context" --local dockerfile="$dockerfile" "$@" \
               --output "type=image,name=$name,push=true" --metadata-file metadata.json
-            echo "pushed $name@$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' metadata.json)"
+            pushed=$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' metadata.json)
+            echo "pushed $name@$pushed"
+            [ "$pushed" = "$digest" ] || {
+              echo "That isn't the image that was checked ($digest): a build step gave different output the second time, such as ADD of a URL. Make the step repeatable and build again."
+              exit 1
+            }
           }
           push "$repo:$GITHUB_SHA" "$@"
           refs=$(git ls-remote "$remote" "$GITHUB_REF" "$GITHUB_REF^{}")

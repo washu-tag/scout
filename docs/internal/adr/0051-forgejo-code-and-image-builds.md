@@ -121,6 +121,29 @@ Requirements:
   inside Forgejo's registry: two concurrent uploads of one blob hit a unique-key
   error and a panic.
 - **XNAT commands** go in the image's `org.nrg.commands` label.
+- **Checks before the push.** The shared workflow checks the repo before building and
+  the built image before pushing it, each in a BuildKit stage, since the job image has
+  no Python. The image is built into a local OCI layout, checked, then pushed from
+  BuildKit's cache, and the build fails if the pushed digest isn't the checked one.
+  Errors fail the build:
+  - an `xnat-command.json` that XNAT would reject or whose references can't work;
+  - files that look like patient data (DICOM, HL7, NIfTI and other medical images,
+    data tables over 1 MB, compressed or not), in the repo or added to the image by
+    the build;
+  - files holding secrets (private keys, cloud and API keys, JWTs), and image `ENV`
+    values that look like secrets. The log names the file and line, never the
+    value.
+
+  A repo lists files that are safe in `.scout-build-allow`, such as synthetic test
+  data. In the image, a pattern also matches the same path wherever the build copied
+  it. Image `ENV` secrets can't be allowed. The image check leaves out files that are
+  the same in the final stage's base image, which it reads from the Dockerfile, so
+  atlases and samples in an FSL or FreeSurfer base don't fail a build; installing such
+  a toolkit in the build itself does, until its folder is allowed. It also skips
+  system and package folders, which ship their own test keys and DICOMs, and checks
+  `/etc` for secrets only. Warnings that don't fail the
+  build: a root default user, an image over 5 GB, an `ENV` named like a credential,
+  large archives, and notebooks with saved outputs.
 - **Bring your own image.** Public images come through Harbor's pull-through
   (ADR 0002). Private ones are pushed to Forgejo.
 - **Visibility.** Any signed-in user can pull any image, as Forgejo does by default.
@@ -174,6 +197,14 @@ runner activity from the cluster's Job metrics. The runner has no metrics of its
 - The per-user token loop is a workaround for an upstream gap. It runs every minute
   and holds a push token for every user.
 - Images are readable by every Scout user, so nothing private belongs in them yet.
+  The build checks catch common cases by file type, header and pattern, not every
+  case: they read only the commit being built, not earlier history, and only the
+  first 1 MB of a file for secrets. A repo that fails a check still holds the files
+  in Forgejo; only its image isn't pushed. A build whose second run differs from the
+  checked one fails, but its commit tag has already been pushed by then.
+- The image check keeps a second copy of the image's layers and unpacks them again,
+  so a build needs two to three times its image's size in the runner's
+  ephemeral storage.
 - Nothing cleans up old images and packages, so the MinIO bucket only grows.
 - The inline cache covers only the final build stage, so multi-stage builds rebuild
   their earlier stages.
@@ -264,6 +295,9 @@ These are left for follow-up work. Nothing here changes the decisions above.
   by node address, so pods' egress policies decide which reach Forgejo's port.
 - **Images.** Visibility beyond "any signed-in user", cleanup rules, and more
   flexible tag and branch rules.
+- **More build checks.** CVE scanning of built images, as CI's `scan-images` does
+  for Scout's own, and a check on pushes rather than builds, so files that look like
+  patient data can't reach Forgejo at all.
 - **Publishing the charts.** `helm/forgejo` and `helm/forgejo-runner` aren't in CI's
   chart catalog yet, so they're deployed from the repo, not published.
 - **Docker-in-Docker** as an option.
