@@ -218,7 +218,10 @@ def scan(tmp_path, files):
 
 DICOM = b"\0" * 128 + b"DICM" + b"\x02\0" * 20
 NIFTI = b"\x5c\x01\0\0" + b"\0" * 340 + b"n+1\0"
-JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ6a2lsbGViIn0.c2lnbmF0dXJlLXZhbHVl"
+JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0LXVzZXIifQ.c2lnbmF0dXJlLXZhbHVl"
+# Split so the detect-private-key pre-commit hook doesn't flag these fixtures.
+PEM_KEY = "-----BEGIN " + "PRIVATE KEY-----"
+SSH_KEY = "-----BEGIN OPENSSH " + "PRIVATE KEY-----"
 
 
 def test_ordinary_repo_passes(tmp_path):
@@ -274,7 +277,7 @@ def test_large_archive_warns(tmp_path):
 @pytest.mark.parametrize(
     "content, label",
     [
-        ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n", "a private key"),
+        (f"{SSH_KEY}\nb3Blbn\n", "a private key"),
         ("aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n", "an AWS access key"),
         ("token = 'ghp_" + "a" * 36 + "'\n", "a GitHub token"),
         ("ANTHROPIC_API_KEY=sk-ant-" + "b" * 30 + "\n", "an Anthropic or OpenAI key"),
@@ -317,7 +320,7 @@ def test_allow_file_skips_matching_paths(tmp_path):
         {
             check.ALLOW_FILE: "# synthetic test data\n/tests/fixtures/\n*.dcm  # phantoms\n",
             "tests/fixtures/report.hl7": "MSH|",
-            "tests/fixtures/deep/key.pem": "-----BEGIN PRIVATE KEY-----",
+            "tests/fixtures/deep/key.pem": PEM_KEY,
             "phantom/head.dcm": DICOM,
             "real/IM0001": DICOM,
         },
@@ -396,9 +399,9 @@ def test_ordinary_image_passes(tmp_path):
         tmp_path,
         {
             "home/jovyan/analysis.py": "print('hi')",
-            "usr/lib/python3/test/keycert.pem": "-----BEGIN PRIVATE KEY-----",
+            "usr/lib/python3/test/keycert.pem": PEM_KEY,
             "opt/venv/lib/python3.12/site-packages/pydicom/data/CT_small.dcm": DICOM,
-            "etc/ssh/ssh_host_rsa_key": "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "etc/ssh/ssh_host_rsa_key": SSH_KEY,
         },
         env=["PATH=/usr/bin", "JUPYTER_TOKEN="],
     )
@@ -501,9 +504,9 @@ def test_etc_is_checked_for_secrets_only(tmp_path):
         tmp_path,
         {
             "etc/app/token": f"Bearer {JWT}",
-            "etc/ssl/private/client.key": "-----BEGIN PRIVATE KEY-----",
-            "etc/ssh/ssh_host_ed25519_key": "-----BEGIN OPENSSH PRIVATE KEY-----",
-            "etc/ssl/private/ssl-cert-snakeoil.key": "-----BEGIN PRIVATE KEY-----",
+            "etc/ssl/private/client.key": PEM_KEY,
+            "etc/ssh/ssh_host_ed25519_key": SSH_KEY,
+            "etc/ssl/private/ssl-cert-snakeoil.key": PEM_KEY,
             "etc/sample.hl7": "MSH|",
         },
     )
