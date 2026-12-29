@@ -4,7 +4,7 @@ name: forgejo
 description: Forgejo git hosting, container registry and Actions for Scout users, as a Pluggable App
 type: application
 version: 0.0.0-dev
-appVersion: '15.0.12'
+appVersion: '15.0.15'
 dependencies:
   - name: forgejo
     alias: upstream
