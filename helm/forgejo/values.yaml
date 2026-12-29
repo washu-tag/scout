@@ -107,6 +107,10 @@ sharedWorkflow:
 upstream:
   nameOverride: forgejo
   fullnameOverride: forgejo
+  # Ahead of the chart's default for Forgejo's 15.0.15 security release; drop it once
+  # the chart's appVersion reaches it.
+  image:
+    tag: '15.0.15'
   test:
     enabled: false
   # Forgejo and its git gate fetch Keycloak's discovery document at its public host,
