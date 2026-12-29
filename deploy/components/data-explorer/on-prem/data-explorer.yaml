@@ -1,0 +1,104 @@
+# The data-explorer component (deploy/README.md, "Optional components"): the Ansible
+# data_explorer role, on-prem. It requires the xnat component (requires.txt).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data-explorer-foundation
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/data-explorer/foundation
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+---
+# Like secrets-ready, but its own: the base's Secrets can't need this component's
+# namespace. secrets-ready for the CNPG cluster's namespace.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data-explorer-secrets
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/data-explorer/secrets
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substitute:
+      sq: "'"
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+      - kind: Secret
+        name: scout-secret-values
+  dependsOn:
+    - name: data-explorer-foundation
+    - name: secrets-ready
+---
+# The app's role and database on the CNPG cluster, which the app migrates at start.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data-explorer-db
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/data-explorer/db
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  # As postgres-ready gates its Databases.
+  healthCheckExprs:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: DatabaseRole
+      current: has(status.applied) && status.applied == true
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Database
+      current: has(status.applied) && status.applied == true
+  dependsOn:
+    - name: data-explorer-secrets
+    - name: postgres-ready
+---
+# The release, after the realm's xnat-audience and legacy-xnat scopes its client asks for
+# and edge-on-prem's oauth2-proxy Middlewares. It needs no running XNAT to start.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data-explorer
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/data-explorer/app
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: data-explorer-db
+    - name: keycloak-realm
+    - name: edge-on-prem

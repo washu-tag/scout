@@ -1,0 +1,241 @@
+# Prometheus (on-prem monitoring, ADR 0035 mode set): the prometheus-community/prometheus
+# chart (not kube-prometheus-stack) as the Ansible prometheus role deploys it, with its
+# scrape jobs. Namespace ${prometheus_namespace} and the HelmRepository are owned by
+# monitoring-foundation (dependsOn), not declared here.
+#
+# Secrets never in git: jupyterhub-metrics-api-token (key metrics-api-token, the
+# JupyterHub metrics bearer) is rendered by secrets-ready.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  # Release name = the Ansible role's (prometheus_helm_chart_name), so the Service is
+  # prometheus-server, which Grafana's datasource names.
+  name: prometheus
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Version pinned in versions.yaml (prometheus_helm_chart_version); literal mirror,
+  # Renovate bumps both.
+  chart:
+    spec:
+      chart: prometheus
+      # renovate: datasource=helm registryUrl=https://prometheus-community.github.io/helm-charts depName=prometheus
+      version: '29.31.1'
+      sourceRef:
+        kind: HelmRepository
+        name: prometheus-community
+        namespace: '${prometheus_namespace}'
+  # prometheus-defaults < prometheus-site-values (deploy/README.md) < spec.values, which holds
+  # the wiring other components depend on.
+  valuesFrom:
+    - kind: ConfigMap
+      name: prometheus-defaults
+    - kind: ConfigMap
+      name: prometheus-site-values
+      optional: true
+  values:
+    server:
+      # The OTLP receiver Open WebUI pushes to, and the lifecycle API the chart's config
+      # reloader calls.
+      extraFlags:
+        - web.enable-otlp-receiver
+        - web.enable-lifecycle
+      # prometheus-server:9090 is what Grafana's datasource and Open WebUI name.
+      service:
+        servicePort: 9090
+      extraSecretMounts:
+        - name: jupyterhub-metrics-api-token
+          secretName: jupyterhub-metrics-api-token
+          mountPath: /etc/secrets/jupyterhub
+          readOnly: true
+    # The role's jobs. Its derived names resolve to cluster-vars here: grafana and loki
+    # share ${prometheus_namespace}; jupyter, superset and report-viewer live in
+    # ${scout_analytics_namespace}; the extractor, HL7 listener and Kafka in
+    # ${scout_extractor_namespace}; Strimzi in ${scout_operators_namespace}. $$1 is Flux's
+    # escape for Prometheus's literal $1. A site adds its own jobs as new scrapeConfigs
+    # keys in prometheus-site-values.
+    extraScrapeConfigs: |
+      - job_name: 'grafana'
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['grafana.${prometheus_namespace}']
+
+      - job_name: 'loki'
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['loki.${prometheus_namespace}:3100']
+
+      - job_name: minio-cluster
+        metrics_path: /minio/v2/metrics/cluster
+        scheme: http
+        static_configs:
+          - targets: ['minio.${minio_tenant_namespace}']
+
+      - job_name: minio-bucket
+        metrics_path: /minio/v2/metrics/bucket
+        scheme: http
+        static_configs:
+          - targets: ['minio.${minio_tenant_namespace}']
+
+      - job_name: minio-node
+        metrics_path: /minio/v2/metrics/node
+        scheme: http
+        static_configs:
+          - targets: ['minio.${minio_tenant_namespace}']
+
+      - job_name: minio-resource
+        metrics_path: /minio/v2/metrics/resource
+        scheme: http
+        static_configs:
+          - targets: ['minio.${minio_tenant_namespace}']
+
+      - job_name: jupyterhub
+        metrics_path: /hub/metrics
+        bearer_token_file: /etc/secrets/jupyterhub/metrics-api-token
+        scheme: http
+        static_configs:
+          - targets: ['proxy-public.${scout_analytics_namespace}']
+
+      - job_name: hl7log-extractor
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets: ['hl7log-extractor.${scout_extractor_namespace}:8080']
+
+      # Real-time HL7 listener stack: Strimzi operator, Kafka brokers, listener/batcher Deployments
+      - job_name: strimzi-operator
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace]
+            action: keep
+            regex: ${scout_operators_namespace}
+          - source_labels: [__meta_kubernetes_pod_label_name]
+            action: keep
+            regex: strimzi-cluster-operator
+          - source_labels: [__address__]
+            action: replace
+            regex: ([^:]+)(?::\d+)?
+            replacement: $$1:8080
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      - job_name: kafka
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace]
+            action: keep
+            regex: ${scout_extractor_namespace}
+          - source_labels: [__meta_kubernetes_pod_label_strimzi_io_kind]
+            action: keep
+            regex: Kafka
+          - source_labels: [__meta_kubernetes_pod_label_strimzi_io_cluster]
+            action: keep
+            regex: kafka
+          # Scrape only the named Strimzi metrics port (tcp-prometheus, 9404). Pods
+          # that lack it — e.g. the entity-operator (healthcheck ports only) — yield
+          # no target, instead of a perpetually-down :9404 scrape.
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: tcp-prometheus
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      - job_name: hl7-listener
+        metrics_path: /actuator/prometheus
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace]
+            action: keep
+            regex: ${scout_extractor_namespace}
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_part_of]
+            action: keep
+            regex: hl7-listener
+          # Scrape only the Spring Boot Actuator HTTP port (named http, 8080), not the MLLP port.
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: http
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          # Preserve the per-component `integration` label the HL7 dashboards/alerts key on
+          # (hl7-listener / hl7-batcher / hl7-test-sender).
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+            target_label: integration
+
+      - job_name: postgres
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_name]
+            action: keep
+            regex: (${postgres_cluster_name}|xnat-postgres)-metrics
+          - source_labels: [__meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: metrics
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+      - job_name: valkey
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['valkey-metrics.${valkey_namespace}:9121']
+
+      - job_name: valkey-cache
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['valkey-cache-metrics.${valkey_namespace}:9121']
+
+      - job_name: keycloak
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['keycloak-service.${keycloak_namespace}:9000']
+
+      - job_name: oauth2-proxy
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['oauth2-proxy.${oauth2_proxy_namespace}:44180']
+
+      - job_name: superset
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_name]
+            action: keep
+            regex: superset
+          - source_labels: [__meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: http
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      - job_name: superset-statsd
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_name]
+            action: keep
+            regex: superset-statsd-metrics
+          - source_labels: [__meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: metrics
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      - job_name: report-viewer
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['report-viewer.${scout_analytics_namespace}:8000']

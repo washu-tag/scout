@@ -71,6 +71,14 @@ def test_dry_run_must_be_boolean(value):
     assert "dryRun must be true or false" in result.stderr
 
 
+@pytest.mark.parametrize("key", ["dry_run", "account_sync"])
+def test_unknown_top_level_value_fails(key):
+    """A misspelled switch must not leave the reconciler live."""
+    result = render("--set-json", f"{key}=true")
+    assert result.returncode != 0
+    assert f"unknown value {key}" in result.stderr
+
+
 def test_defaults_render_the_hardened_pod():
     """One replica, replaced with Recreate."""
     result = render()

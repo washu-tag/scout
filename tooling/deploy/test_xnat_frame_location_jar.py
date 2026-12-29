@@ -16,3 +16,12 @@ def test_the_jar_is_the_same_for_every_site_and_build(tmp_path):
     assert "${server_hostname}" not in page
     assert f"var launchpad = {jar.LAUNCHPAD};" in page
     assert page.startswith("#if($data.request.method == 'GET')\n<script>\n")
+
+
+def test_the_committed_jar_is_current():
+    """The xnat component's copy holds what build() writes (entries, not bytes: another
+    zlib may compress the same entries differently). Rebuild it with this tool."""
+    committed = jar.SCRIPT.parents[1] / "xnat" / "server" / "scout-frame-location.jar"
+    with zipfile.ZipFile(committed) as built:
+        got = [(i.filename, built.read(i).decode()) for i in built.infolist()]
+    assert got == [(name, content) for name, _, content in jar.entries()]
