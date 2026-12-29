@@ -471,8 +471,23 @@ describe('/api/signout', () => {
   const ended = async (response: Response, redirectUrl: string | null) => {
     assert.strictEqual(response.status, 200);
     assert.deepStrictEqual(await response.json(), { redirectUrl });
-    assert.strictEqual(response.headers.getSetCookie().length, 4);
+    const cookies = response.headers.getSetCookie();
+    assert.strictEqual(cookies.filter((cookie) => cookie.startsWith('AWSELBAuth')).length, 4);
   };
+
+  // The load balancer refuses every later request, next-auth's sign-out too.
+  it("removes every part of the launchpad's session in its own answer", async () => {
+    keycloak(async () => new Response(null, { status: 204 }));
+    const names = ['__Secure-next-auth.session-token.0', '__Secure-next-auth.session-token.1'];
+    const cookie = [...names, '__Host-scout-cleared', 'theme']
+      .map((name) => `${name}=x`)
+      .join('; ');
+    const removed = (await call(null, { cookie })).headers.getSetCookie().slice(4);
+    assert.deepStrictEqual(
+      removed,
+      names.map((name) => `${name}=; Path=/; Max-Age=0; Secure`),
+    );
+  });
 
   it("ends Keycloak's session with the refresh token of the session", async () => {
     const fetched = keycloak(async () => new Response(null, { status: 204 }));
