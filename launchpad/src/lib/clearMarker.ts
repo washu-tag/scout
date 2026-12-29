@@ -30,7 +30,7 @@ export function fromLaunchpad(req: NextRequest): boolean {
   return origin !== null && origin === launchpadOrigin()?.origin;
 }
 
-const usesAlbIdentity = () =>
+export const usesAlbIdentity = () =>
   process.env.LAUNCHPAD_EDGE_USER_HEADER?.toLowerCase() === ALB_IDENTITY;
 
 const usernameOf = (jwt: JWT | null) => (jwt?.username as string | undefined)?.toLowerCase();

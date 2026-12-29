@@ -475,6 +475,21 @@ describe('/api/signout', () => {
     assert.strictEqual(cookies.filter((cookie) => cookie.startsWith('AWSELBAuth')).length, 4);
   };
 
+  const signOutPage = 'https://keycloak.scout.test/logout';
+  const edges: [string, string, string, string | null][] = [
+    ['the load balancer let another user in', 'x-amzn-oidc-identity', 'sub-b', null],
+    ['the load balancer let the same user in', 'x-amzn-oidc-identity', 'a', signOutPage],
+    ['oauth2-proxy let another user in', HEADER, 'bob', signOutPage],
+  ];
+  for (const [name, header, value, address] of edges) {
+    it(`goes ${address ? "to the edge's sign-out" : 'back to Scout'} when ${name}`, async () => {
+      keycloak(async () => new Response(null, { status: 204 }));
+      process.env.LAUNCHPAD_EDGE_USER_HEADER = header;
+      process.env.OAUTH2_PROXY_SIGN_OUT_URL = signOutPage;
+      await ended(await call(jwt, { [header]: value }), address);
+    });
+  }
+
   // The load balancer refuses every later request, next-auth's sign-out too.
   it("removes every part of the launchpad's session in its own answer", async () => {
     keycloak(async () => new Response(null, { status: 204 }));
