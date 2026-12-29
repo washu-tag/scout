@@ -1,0 +1,197 @@
+# Grafana (on-prem monitoring, ADR 0035 mode set): the grafana-community/grafana chart with
+# Keycloak login, the Prometheus/Loki/ingest-db datasources and the sidecars that load
+# Scout's dashboards and alert rules (grafana-content), as the Ansible grafana role deploys
+# it. Namespace ${prometheus_namespace} and the HelmRepository are owned by
+# monitoring-foundation (dependsOn), not declared here.
+#
+# Secrets never in git, rendered by secrets-ready:
+#   grafana-admin-credentials      admin-user/admin-password (the sidecars' reload API
+#                                  login; the login form is off)
+#   keycloak-grafana-client-secret client-secret (the realm's grafana client)
+#   grafana-ingest-db              password (the ingest database's ${postgres_user} role)
+#   smtp-grafana                   password, empty unless the site sets grafana_smtp_password
+# Contact points and the notification policy are the site's (deploy/README.md).
+#
+# Air-gapped plugin staging (the role's Harbor/ORAS init container) is not in the
+# artifact: a site sets grafana.ini plugins and stages its own through
+# grafana-site-values (deploy/README.md).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  # Release name = the Ansible role's (grafana_helm_chart_name); the chart's Service is
+  # `grafana`, which Prometheus scrapes.
+  name: grafana
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Version pinned in versions.yaml (grafana_helm_chart_version); literal mirror,
+  # Renovate bumps both.
+  chart:
+    spec:
+      chart: grafana
+      # renovate: datasource=helm registryUrl=https://grafana-community.github.io/helm-charts depName=grafana
+      version: '13.2.7'
+      sourceRef:
+        kind: HelmRepository
+        name: grafana-community
+        namespace: '${prometheus_namespace}'
+  # grafana-defaults < grafana-site-values (deploy/README.md) < spec.values, which holds the
+  # pinned image, Keycloak login, ingress, Secret refs, datasources and sidecar labels.
+  valuesFrom:
+    - kind: ConfigMap
+      name: grafana-defaults
+    - kind: ConfigMap
+      name: grafana-site-values
+      optional: true
+  values:
+    image:
+      # The chart's default (13.2.3) is built on a Go that trusts the compromised eMudhra
+      # chain (versions.yaml grafana_image_tag).
+      # renovate: datasource=docker depName=grafana/grafana
+      tag: '13.2.5-distroless'
+    # $$__file / $$__env are Flux's escape for Grafana's literal $__file / $__env.
+    grafana.ini:
+      auth:
+        disable_login_form: true
+      auth.generic_oauth:
+        enabled: true
+        name: Keycloak-OAuth
+        allow_sign_up: true
+        auto_login: true
+        client_id: grafana
+        client_secret: $$__file{/etc/secrets/keycloak-grafana/client-secret}
+        scopes: openid
+        email_attribute_path: email
+        login_attribute_path: preferred_username
+        name_attribute_path: name
+        auth_url: '${keycloak_realm_url}/protocol/openid-connect/auth'
+        token_url: '${keycloak_realm_url}/protocol/openid-connect/token'
+        api_url: '${keycloak_realm_url}/protocol/openid-connect/userinfo'
+        role_attribute_path: contains(groups[*], 'grafana-admin') && 'Admin' || 'None'
+        role_attribute_strict: true
+        allow_assign_grafana_admin: true
+        signout_redirect_url: 'https://${oauth2_proxy_subdomain}.${server_hostname}/oauth2/sign_out'
+      server:
+        root_url: 'https://grafana.${server_hostname}'
+      # Prometheus's grafana job scrapes /metrics.
+      metrics:
+        enabled: true
+    admin:
+      existingSecret: grafana-admin-credentials
+      userKey: admin-user
+      passwordKey: admin-password
+    extraSecretMounts:
+      - name: keycloak-grafana-client-secret
+        mountPath: /etc/secrets/keycloak-grafana
+        secretName: keycloak-grafana-client-secret
+        readOnly: true
+        optional: false
+        subPath: ''
+      # Read only when a site turns SMTP on in grafana-site-values (deploy/README.md).
+      - name: smtp-grafana
+        mountPath: /etc/secrets/smtp-grafana
+        secretName: smtp-grafana
+        readOnly: true
+        optional: true
+        subPath: ''
+      # Ansible's grafana_trust_traefik_ca: read only when a site sets tls_client_ca
+      # (deploy/README.md).
+      - name: grafana-trusted-ca
+        mountPath: /etc/secrets/trusted-ca
+        secretName: grafana-trusted-ca
+        readOnly: true
+        optional: true
+        subPath: ''
+    # The ingest-db datasource's password, which the provisioning file reads as
+    # $__env{INGEST_DB_PASSWORD} (the role kept the whole file in a Secret instead).
+    envValueFrom:
+      INGEST_DB_PASSWORD:
+        secretKeyRef:
+          name: grafana-ingest-db
+          key: password
+    ingress:
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        traefik.ingress.kubernetes.io/router.middlewares: >-
+          ${oauth2_proxy_namespace}-oauth2-proxy-error@kubernetescrd,
+          ${oauth2_proxy_namespace}-oauth2-proxy-auth@kubernetescrd,
+          kube-system-security-headers@kubernetescrd
+      hosts:
+        - 'grafana.${server_hostname}'
+    datasources:
+      datasources.yaml:
+        apiVersion: 1
+        datasources:
+          - name: Prometheus
+            type: prometheus
+            uid: prometheus_datasource_01
+            url: 'http://prometheus-server.${prometheus_namespace}.svc.cluster.local:9090'
+            editable: false
+            isDefault: true
+          - name: Loki
+            type: loki
+            uid: loki_datasource_01
+            url: 'http://loki-gateway.${prometheus_namespace}.svc.cluster.local/'
+            editable: false
+            isDefault: false
+            jsonData:
+              httpHeaderName1: 'X-Scope-OrgID'
+            secureJsonData:
+              httpHeaderValue1: 'scout'
+          # The ingest database through the CNPG read-only Service.
+          - name: ingest-db
+            type: grafana-postgresql-datasource
+            uid: postgres_ingest_db_datasource_01
+            url: '${postgres_cluster_name}-r.${postgres_cluster_namespace}:${db_port}'
+            user: '${postgres_user}'
+            secureJsonData:
+              password: $$__env{INGEST_DB_PASSWORD}
+            jsonData:
+              database: '${ingest_postgres_table_name}'
+              sslmode: 'require'
+              maxOpenConns: 100
+              maxIdleConns: 100
+              maxIdleConnsAuto: true
+              connMaxLifetime: 14400
+              postgresVersion: 1500
+              tlsConfigurationMethod: 'file-path'
+            editable: false
+    sidecar:
+      alerts:
+        enabled: true
+        label: grafana_alert
+        labelValue: '1'
+      dashboards:
+        enabled: true
+        label: grafana_dashboard
+        labelValue: '1'
+        searchNamespace: ALL
+        provider:
+          folder: Scout
+      datasources:
+        enabled: true
+---
+# Monitor chip (ADR 0034), the same document the Ansible grafana role publishes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-launchpad
+  namespace: '${prometheus_namespace}'
+  labels:
+    launchpad.scout.xnat.org/catalog: 'true'
+data:
+  apps.yaml: |
+    apiVersion: launchpad.scout.xnat.org/v1alpha1
+    kind: Catalog
+    chips:
+      - id: monitor
+        title: Monitor
+        description: Metrics, logs, and dashboards
+        icon: grafana
+        tone: orange
+        link: { subdomain: grafana }
+        group: admin
+        weight: 40
+        audience: admin

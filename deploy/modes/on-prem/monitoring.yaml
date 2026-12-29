@@ -1,0 +1,139 @@
+# on-prem monitoring (ADR 0035 rule 3: whole resources in one mode). The Ansible
+# monitor.yaml roles (prometheus, loki, alloy, grafana) in ${prometheus_namespace}; aws
+# sites bring their own observability. monitoring-foundation owns the
+# Namespace + HelmRepositories, grafana-content the generated dashboards and alert rules.
+#
+# monitoring-foundation has no health wait: secrets-ready dependsOn it for the Namespace
+# alone, and must not wait on upstream chart indexes a site may not reach yet.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: monitoring-foundation
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/monitoring/foundation
+  prune: true
+  wait: false
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: prometheus
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/monitoring/prometheus
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: monitoring-foundation
+    - name: secrets-ready # jupyterhub-metrics-api-token
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: loki
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/monitoring/loki
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: monitoring-foundation
+    - name: secrets-ready # loki-secrets
+    - name: storage-ready # the loki buckets + the loki-writer MinIO user
+---
+# After Loki, which it ships logs to (Ansible order).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: alloy
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/monitoring/alloy
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: monitoring-foundation
+    - name: loki
+---
+# Generated from the Ansible grafana role's templates (tooling/deploy/gen_grafana_content.py).
+# Grafana's sidecars watch for these by label, so neither waits on the other.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: grafana-content
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/monitoring/grafana-content
+  prune: true
+  wait: true
+  timeout: 5m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: monitoring-foundation
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: grafana
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./base/monitoring/grafana
+  prune: true
+  wait: true
+  timeout: 10m
+  sourceRef:
+    kind: OCIRepository
+    name: scout-config
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
+  dependsOn:
+    - name: monitoring-foundation
+    - name: secrets-ready # admin, Keycloak client, ingest-db and SMTP Secrets
+    - name: keycloak-realm # the grafana client

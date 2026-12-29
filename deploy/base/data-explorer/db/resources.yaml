@@ -1,0 +1,32 @@
+# The role's database as a Pluggable App's CNPG objects (docs/source/customize/install.md),
+# beside the Cluster; retain keeps both when the component goes, as Ansible's removal does.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: data-explorer
+  namespace: '${postgres_cluster_namespace}'
+spec:
+  cluster:
+    name: '${postgres_cluster_name}'
+  name: data_explorer
+  login: true
+  passwordSecret:
+    name: cnpg-role-data-explorer
+  databaseRoleReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: data-explorer
+  namespace: '${postgres_cluster_namespace}'
+spec:
+  cluster:
+    name: '${postgres_cluster_name}'
+  name: data_explorer
+  owner: data_explorer
+  ensure: present
+  databaseReclaimPolicy: retain
+  # The role's ALTER SCHEMA public OWNER.
+  schemas:
+    - name: public
+      owner: data_explorer

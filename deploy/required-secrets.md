@@ -24,7 +24,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `superuser-secret` | `username`, `password` | CNPG `Cluster.superuserSecret` (on-prem only; `username` is exactly `postgres`) |
-| `cnpg-role-{hive,hive-readonly,keycloak,superset,extractor,temporal}` | `username`, `password` | CNPG managed roles (on-prem only; `username` equals the role name: `hive`, `hive_readonly`, `keycloak`, `superset`, `${postgres_user}`, `temporal`) |
+| `cnpg-role-{hive,hive-readonly,keycloak,superset,extractor,temporal,report-viewer}` | `username`, `password` | CNPG managed roles (on-prem only; `username` equals the role name: `hive`, `hive_readonly`, `keycloak`, `superset`, `${postgres_user}`, `temporal`, `report_viewer`) |
 | `keycloak-db-secret` | `username`, `password` | Keycloak CR datasource (= the keycloak role; plus `iam-username` = `keycloak_iam` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)) |
 | `keycloak-admin-secret` | `username`, `password` | Keycloak bootstrap admin + config-cli |
 | `keycloak-client-secrets` | `oauth2_proxy`, `superset`, `superset_svc`, `jupyterhub`, `grafana`, `temporal`, `launchpad_client`, `minio`, `open_webui`, `report_viewer_svc`, `fragment_reconciler_svc`; `github_client_id`/`github_client_secret` (when `github.enabled`); `microsoft_client_id`/`microsoft_client_secret`/`microsoft_tenant_id` (when `microsoft.enabled`); `xnat` and `xnat_role_reconciler_svc` (when `enableXnat`) | config-cli realm import (`envFrom`; keys are the `$(env:...)` var-substitution names). `fragment_reconciler_svc` is also read pod-side by the fragment reconciler, which is the one key with a second consumer |
@@ -36,7 +36,7 @@ the secret analog of `required-vars.txt`. Namespaces below are the base's logica
 | `launchpad-db-secret` | `url` | launchpad notices database, read only while `enable_notifications` is `"true"` (ADR 0043; plus `iam-url` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in)). A `postgresql://` URL that reaches Postgres directly, not a transaction pooler; on-prem it is `postgresql://launchpad:<launchpad_postgres_password>@${postgres_host}:${db_port}/launchpad?sslmode=no-verify` |
 | `launchpad-db-owner` | `username`, `password` | on-prem only: the `launchpad-db-init` Job, which creates the `launchpad` role and database while `enable_notifications` is `"true"` (= the password in `launchpad-db-secret`) |
 | `opa-bundle-writer` | `access-key`, `secret-key` | Keycloak OPA bundle publisher (on-prem: MinIO creds; aws: present with **empty** values, else they shadow IRSA) |
-| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
+| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on launchpad (also in `${scout_analytics_namespace}` for superset, report-viewer and JupyterHub, and `${scout_extractor_namespace}` for the Temporal UI); the `oauth2-proxy` client |
 
 ## scout-data (minio / hive)
 **Mode-specific.** Cloud uses AWS S3 + IRSA (no access-key Secrets); the MinIO-user
@@ -60,7 +60,7 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on the Temporal UI (see scout-core) |
 | `trino-rw-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-rw (lake-writer; cloud = IRSA instead) |
 
-## scout-analytics (superset / opa / trino-ro)
+## scout-analytics (superset / opa / trino-ro / report-viewer / jupyter)
 | secret | keys | consumed by |
 | --- | --- | --- |
 | `trino-s3` | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | trino-ro (lake-reader; cloud = IRSA instead) |
@@ -68,7 +68,10 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `superset-env` | DB + Redis + OIDC client secrets + `SUPERSET_SECRET_KEY`; plus `DB_IAM_USER` under [RDS IAM auth](#rds-iam-database-auth-aws-opt-in) | superset server + dashboards |
 | `superset-valkey-auth` | `REDIS_PASSWORD`, `VALKEY_CACHE_PASSWORD` | scout-dashboards import Job (`VALKEY_CACHE_PASSWORD` = the cache Valkey's `superset-password`; `superset-env` carries it too) |
 | `opa-bundle-reader` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | scout-opa bundle reader (on-prem only; aws = IRSA) |
-| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset (see scout-core) |
+| `report-viewer-env` | `database_url`, `trino_client_secret` | report-viewer (`secretEnv`): a `postgresql://` URL of the `report_viewer` database as the `report_viewer` role (on-prem `postgresql://report_viewer:<report_viewer_db_password>@${postgres_host}:${db_port}/report_viewer`), and the realm's `report_viewer_svc` value in `keycloak-client-secrets` |
+| `report-viewer-valkey-auth` | `password` | report-viewer's query-result cache (= the cache Valkey's `report-viewer-password` in `valkey-cache-auth`) |
+| `jupyterhub-secrets` | `clientSecret`, `metricsApiToken` | JupyterHub: `clientSecret` = the realm's `jupyterhub` value in `keycloak-client-secrets`; `metricsApiToken` = the hub's `prometheus` service token (generate-once, `openssl rand -hex 32`), which the monitoring stack's JupyterHub scrape presents |
+| `alb-oidc-keycloak` | `clientID`, `clientSecret` | aws only: ALB-native OIDC on superset, report-viewer and JupyterHub (see scout-core) |
 
 ## kube-system (oauth2-proxy, on-prem only)
 | secret | keys | consumed by |
@@ -76,11 +79,77 @@ air-gapped storage mode). The cloud/air-gapped storage flip is tracked separatel
 | `oauth2-proxy` | `client-id`, `client-secret`, `cookie-secret` | oauth2-proxy (cookie-secret generate-once) |
 | `oauth2-proxy-redis` | `redis-password` | oauth2-proxy session store (= valkey password) |
 
+## scout-monitoring (prometheus / loki / alloy / grafana, on-prem only)
+All in `${prometheus_namespace}`. The aws mode set ships no monitoring.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `grafana-admin-credentials` | `admin-user` (`admin`), `admin-password` | Grafana admin, used only by the sidecars' reload API calls (the login form is off) |
+| `keycloak-grafana-client-secret` | `client-secret` | Grafana OIDC login (= the realm's `grafana` value in `keycloak-client-secrets`) |
+| `grafana-ingest-db` | `password` | Grafana's `ingest-db` datasource, through `$__env{INGEST_DB_PASSWORD}` (= the extractor role, `postgres_password`) |
+| `smtp-grafana` | `password` | Grafana SMTP, read only when a site turns SMTP on in `grafana-site-values` (`deploy/README.md`); empty unless `grafana_smtp_password` is set |
+| `grafana-trusted-ca` | `ca.crt` | **Optional**, site-made: the CA Grafana trusts for Keycloak's URL when a site sets `tls_client_ca` (`deploy/README.md`) |
+| `loki-secrets` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Loki's S3 client (= the MinIO `loki-writer` user, `s3_loki_writer` / `s3_loki_writer_secret`) |
+| `jupyterhub-metrics-api-token` | `metrics-api-token` | Prometheus's bearer token for the JupyterHub `/hub/metrics` scrape (= the token the jupyter role registers for its metrics service) |
+
+Contact points and the notification policy are site-provided, not templated here: see
+[Grafana alert routing](#grafana-alert-routing-on-prem).
+
+## xnat (the optional XNAT component, on-prem only)
+All in `${xnat_namespace}`, rendered by the component's `xnat-secrets` Kustomization from
+the same `scout-secret-values`, plus its own `components/xnat/required-secret-values.txt`.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `xnat-postgres-credentials` | `username` (`xnat`), `password` | the `xnat-postgres` Cluster's initdb owner, and XNAT's datasource |
+| `xnat-prefs-init` | `prefs-init.ini` | XNAT's first boot: site ID, admin email and `defaultAdminPassword` (= `xnat_admin_password`) |
+| `xnat-plugin-keycloak` | `openid-provider-properties` | the openid plugin's provider (`openid.keycloak.clientSecret` = the realm's `xnat` value in `keycloak-client-secrets`) |
+| `xnat-admin` | `password` (= `xnat_admin_password`) | the `xnat-setup` Job's REST API calls as admin |
+| `xnat-role-reconciler-xnat` | `password` (= `xnat_role_reconciler_xnat_password`) | the role reconciler's local XNAT account, which the `xnat-setup` Job creates and keeps at this password |
+| `xnat-role-reconciler-keycloak` | `client-secret` (= `keycloak_xnat_role_reconciler_svc_client_secret`, the realm's `xnat_role_reconciler_svc` value) | the role reconciler's Keycloak client |
+
+## data-generator (the optional data-generator component, on-prem only)
+Site-provided, not from `scout-secret-values`: the keys are whatever environment variables
+the site's LLM provider needs.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `data-generator-site-secret-values` (`${scout_data_namespace}`, optional) | `values.yaml`: `env.secrets.<NAME>: <value>`, one per environment variable (Ansible's `data_generator_secrets`) | the `data-generator` release's last `valuesFrom`; the chart copies them into its own `data-generator-auth` Secret, which the workers read as environment variables |
+
+Label it `reconcile.fluxcd.io/watch: Enabled` so a change upgrades the release at once,
+then restart the Deployment: the workers read the keys only at start.
+
+## hl7-listener (the optional HL7 listener component, on-prem only)
+None of its own. The batcher signs in to MinIO with lake-writer's keys from the base's
+`s3-secret` in `${scout_extractor_namespace}` (above), as the extractor does; Ansible's
+`hl7-batcher-s3-creds` is not rendered. A rotated `s3_lake_writer_secret` reaches it when
+the `hl7-batcher` Deployment restarts.
+
+## data-explorer (the optional Data Explorer component, on-prem only)
+Rendered by the component's `data-explorer-secrets` Kustomization from the same
+`scout-secret-values`, plus its own `components/data-explorer/required-secret-values.txt`
+(`data_explorer_db_password`, Ansible's name).
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `cnpg-role-data-explorer` (in `${postgres_cluster_namespace}`) | `username` (`data_explorer`), `password` | the `data-explorer` DatabaseRole; `cnpg.io/reload` applies a new password at once |
+| `data-explorer-database` (in `${data_explorer_namespace}`) | `database-url` | the app: `postgresql://data_explorer:<password>@${postgres_host}:${db_port}/data_explorer?sslmode=require` |
+
+The chart makes its own Keycloak client Secret (`data-explorer-keycloak-client`) and
+session Secret, and keeps them across upgrades.
+
+## chat (the optional chat component, on-prem only)
+Rendered by the component's `chat-secrets` Kustomization from the same
+`scout-secret-values`, plus its own `components/chat/required-secret-values.txt`.
+| secret | keys | consumed by |
+| --- | --- | --- |
+| `open-webui-secrets` (in `${scout_analytics_namespace}`) | `WEBUI_SECRET_KEY` (= `open_webui_secret_key`), `OAUTH_CLIENT_SECRET` (= the realm's `open_webui` value in `keycloak-client-secrets`), `REDIS_URL` (`redis://default:<valkey_password>@valkey.${valkey_namespace}:6379`), `DATABASE_URL` (`postgresql://openwebui:<open_webui_postgres_password>@${postgres_host}:${db_port}/openwebui`), `BOOTSTRAP_PASSWORD` (= `open_webui_bootstrap_password`) | Open WebUI and the `open-webui-bootstrap` Job (`envFrom`, whole) |
+| `cnpg-role-open-webui` (in `${postgres_cluster_namespace}`, `kubernetes.io/basic-auth`) | `username` (`openwebui`), `password` | the `openwebui` DatabaseRole (`cnpg.io/reload` applies a change at once) |
+| `open-webui-connection-secrets` (in `${scout_analytics_namespace}`) | the names `openaiConnections` gives as `apiKeyEnv`, `headersFromEnv` and `oauth2.clientIdEnv`/`clientSecretEnv` | **Optional**, site-made: the bootstrap Job and its token-refresh CronJob, for external model APIs (Ansible's `open_webui_openai_connection_secrets`) |
+
 ## Not site-provided (generated in-cluster or shipped, listed so they aren't double-provisioned)
 - `trino-tls`: cert-manager `Certificate`
 - `superset-config`: rendered config (CI / chart), not credentials
 - `oauth2-proxy-logo`: the sign-in logo, a `secretGenerator` in `base/oauth2-proxy`
 - `${postgres_cluster_name}-{ca,server,replication,app}`: minted by the CNPG operator
+- `data-generator-auth` (in `${scout_data_namespace}`): the data-generator chart's own Secret, rendered from `env.secrets` (above)
+- `hub` (in `${scout_analytics_namespace}`): the jupyterhub chart's own Secret, holding the cookie secret and the auth-state CryptKeeper key it generates once and keeps (a `cryptKey` in `jupyterhub-secrets` is not read)
 
 ## On-prem: the values Secret
 `scout-secret-values` (Secret, `flux-system`) holds the keys in
@@ -90,7 +159,9 @@ while their realm flag is `"true"`. The `secrets-ready` Kustomization substitute
 meet the on-prem floor in `deploy/README.md`, or a missing required key renders empty.
 
 Generate it with `tooling/deploy/gen_secret_values.py --values <site values JSON>
---cluster-vars-values <the gen_cluster_vars.py --values file> -o <file>`, then encrypt
+--cluster-vars-values <the gen_cluster_vars.py --values file> -o <file>` (plus
+`--component <name>` for each [optional component](README.md#optional-components) the
+site enables), then encrypt
 that owner-only file in place (e.g. `sops --encrypt --in-place --encrypted-regex
 '^(data|stringData)$'`). The Kustomization that applies it must set `spec.decryption`:
 without it, kustomize-controller applies the file without decrypting it, ciphertext as
@@ -102,15 +173,19 @@ the tool's validation on the values first is the simplest way.
 - every value uses only `A-Z a-z 0-9 . _ ~ + / = -`, which passes intact through the
   single-quoted templates, Flux substitution, the realm JSON config-cli parses and the
   `config.env` sh sources (`openssl rand -hex` and `-base64` output fits);
-- `valkey_password`, `superset_postgres_password` and `launchpad_postgres_password`
-  also leave out `+ / =`, because the superset chart and the `launchpad-db-secret`
-  template build connection URLs from them (and valkey's also sits in the exporter's
-  `password-file` JSON);
+- `valkey_password`, `superset_postgres_password`, `launchpad_postgres_password`,
+  `report_viewer_db_password`, `data_explorer_db_password` and
+  `open_webui_postgres_password` also leave out `+ / =`, because the superset chart and
+  the `launchpad-db-secret`, `report-viewer-env`, `data-explorer-database` and
+  `open-webui-secrets` templates build connection URLs from them (and valkey's also sits
+  in the exporter's `password-file` JSON);
 - MinIO: `s3_password` and each `s3_*_secret` at least 8 characters. `config.env` also
   reads two cluster-vars: `s3_username` (default `minio`) follows the same character
   rule with at least 3 characters, and `minio_oidc_enabled` (default `on`; `off` where
   MinIO can't trust Keycloak's certificate) is `on`, `off`, `true` or `false`;
 - `oauth2_proxy_cookie_secret` is 16, 24 or 32 bytes, raw or base64url-encoded;
+- `xnat_admin_password` is not 64 hex digits (`openssl rand -hex 32`), which XNAT takes
+  for a password hash;
 - a conditional key is set exactly while its flag is on. The templates default these
   keys to empty, so strict substitution can't catch a flag turned on without its
   values: re-run the tool whenever a flag changes. For
@@ -119,7 +194,9 @@ the tool's validation on the values first is the simplest way.
   issues a token for an empty `client_secret` to a client whose stored secret is
   empty;
 - `hive_namespace` differs from `postgres_cluster_namespace` (each gets a
-  `superuser-secret`).
+  `superuser-secret`);
+- `grafana_smtp_password` follows the character rule too, so an SMTP password outside
+  it needs replacing (most providers issue app passwords that fit).
 
 The tool labels the Secret `reconcile.fluxcd.io/watch: Enabled`, so an edit re-renders
 the Secrets at once, and annotates it `kustomize.toolkit.fluxcd.io/substitute: disabled`,
@@ -151,8 +228,68 @@ under Ansible (`launchpad-keycloak-secret`, `launchpad-nextauth-secret`, `supers
 `oauth2-proxy`): their templates carry `helm.sh/resource-policy: keep`, and
 `secrets-ready` reconciles before those releases, so Helm keeps them when Flux takes the
 releases over. The base fixes the database role and database names, so rename any an
-inventory renamed, and rotate a `valkey_password` or `superset_postgres_password`
-outside the URL-safe set first.
+inventory renamed, and rotate a `valkey_password`, `superset_postgres_password`,
+`report_viewer_db_password` or `open_webui_postgres_password` outside the URL-safe set
+first. report-viewer's
+`report_viewer_db_password` keeps Ansible's name; its chart-rendered `report-viewer`
+Secret goes away when Flux takes the release over, since the base reads
+`report-viewer-env` instead.
+Monitoring adds three Ansible leftovers to delete before the first reconcile, listed
+in `deploy/README.md` (Monitoring).
+
+## Grafana alert routing (on-prem)
+The artifact's alert rules carry no receiver, because Grafana rejects a rule that
+names a contact point it doesn't have. A site routes them with two provisioning files
+it keeps itself, in `${prometheus_namespace}`, each in a ConfigMap or Secret labeled
+`grafana_alert: "1"` so Grafana's alerts sidecar loads it. Put a file holding a token
+or password in a Secret. Until a site adds them, rules still evaluate and show in
+Grafana but notify nobody.
+
+A contact point, here Ansible's Slack one (a bot token with `chat:write`):
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: slack-contact-point
+  namespace: <prometheus_namespace>
+  labels:
+    grafana_alert: "1"
+stringData:
+  slack-contact-point.json: |
+    {"apiVersion": 1, "contactPoints": [{"orgId": 1, "name": "slack", "receivers": [{
+      "uid": "slack_scout_contact_point_01", "type": "slack",
+      "settings": {"recipient": "<channel ID>", "token": "<bot token>",
+        "title": "{{ template \"slack_title\" . }}",
+        "text": "{{ template \"slack_message\" . }}"},
+      "disableResolveMessage": false}]}]}
+```
+For email, a receiver of `"type": "email"` with `"settings": {"addresses":
+"<a@x,b@y>", "singleEmail": true}`, plus SMTP in `grafana-site-values`
+(`deploy/README.md`). The `slack_title` and `slack_message` templates ship with the
+rules. The notification policy names the contact point; it is one tree,
+so provision all of it in one file:
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-policy
+  namespace: <prometheus_namespace>
+  labels:
+    grafana_alert: "1"
+data:
+  notification-policy.yaml: |
+    apiVersion: 1
+    policies:
+      - orgId: 1
+        receiver: slack
+        group_by: [grafana_folder, alertname]
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 48h
+```
+These are Ansible's `contact-points/` and `notification-policy.yaml.j2` in
+`ansible/roles/grafana/templates`, so an adopted Ansible site already has both objects
+(Flux doesn't own them). Move them into the site repo.
 
 ## aws mode: IRSA roles
 Each aws-edge ServiceAccount is annotated `${irsa_role_prefix}-<suffix>`; the site's IaC
@@ -185,6 +322,9 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   var, and the DB credential Secrets are materialized from RDS (same fixed names) instead of
   the operator. Temporal runs on Postgres (no Cassandra/Elasticsearch), so its history +
   visibility databases live in RDS too.
+- **report-viewer.** Create a `report_viewer` role owning a `report_viewer` database in
+  RDS, as for the other app databases, and materialize `report-viewer-env` with its URL
+  and `report-viewer-valkey-auth` with the cache Valkey's `report-viewer-password`.
 - **Valkey can be managed in aws (ADR 0050).** Consumers reach Valkey through the
   `${valkey_host}` (shared instance) and `${valkey_cache_host}` (query cache) site vars over
   `${valkey_scheme}`; the defaults are the in-cluster Services over `redis`. A site moving to
@@ -216,8 +356,9 @@ role), so its role needs no S3 grant; it needs the role only under RDS IAM auth.
   its `cnpg-role-*` and in the app's DB secret; one lake credential appears under
   several key names). Provision the value once and template it into each Secret.
 - Generate-once values with no natural source (`SUPERSET_SECRET_KEY`, the oauth2-proxy
-  `cookie-secret`, `trino-authz-env`, the launchpad `launchpad-nextauth-secret`) should
-  be created once and stored, not rotated casually (some are consumed at TLS-issue time).
+  `cookie-secret`, `trino-authz-env`, the launchpad `launchpad-nextauth-secret`, the
+  `jupyterhub-secrets` `metricsApiToken`) should be created once and stored, not rotated
+  casually (some are consumed at TLS-issue time).
 - Rotating a `keycloak-client-secrets` value does not by itself re-run the config-cli
   import (the Job reads it via `envFrom` by name); it applies on the next realm/chart
   upgrade, or force it with `flux reconcile hr keycloak-config-cli -n <ns> --force`.

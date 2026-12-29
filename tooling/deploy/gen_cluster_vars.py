@@ -21,8 +21,8 @@ scratch_path, hl7_path, keycloak_realm_url, keycloak_internal_url,
 trino_rw_endpoint_host), plus the Valkey host defaults (valkey_host,
 valkey_cache_host).
 
-Fail closed: emitted ``data`` key set must equal ``deploy/required-vars.txt``
-EXACTLY; any missing/extra key exits non-zero. Dependency-free (stdlib only).
+Fail closed: emitted ``data`` key set must equal ``deploy/required-vars.txt``, plus
+each ``--component``'s own list, EXACTLY; any missing/extra key exits non-zero. Dependency-free (stdlib only).
 """
 
 from __future__ import annotations
@@ -47,8 +47,11 @@ DOUBLE_QUOTED = (
     "deployer_name",
     "launchpad_imaging_group_description",
     "launchpad_imaging_group_title",
+    "oauth_provider_name",
     "product_name",
     "scout_env",
+    "xnat_launchpad_description",
+    "xnat_site_name",
 )
 _UNQUOTABLE = re.compile(r'["\\\x00-\x1f\x7f]')
 
@@ -63,6 +66,8 @@ DEFAULTS = {
 # must be empty or follow ansible/roles/scout_common/tasks/site_names.yaml's rule.
 SITE_NAMES = {"product_name": "XNAT", "scout_env": ""}
 _SITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}")
+# The xnat role's check: prefs-init.ini skips the one XNAT's admin UI makes.
+XNAT_SITE_ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,23}")
 
 
 def unquotable(data: dict) -> list:
@@ -86,6 +91,96 @@ def load_required(path) -> list:
         ln.split()[0]
         for ln in Path(path).read_text().splitlines()
         if ln.strip() and not ln.lstrip().startswith("#")
+    ]
+
+
+def component_names(base_list) -> list:
+    """Every component: each folder of deploy/components/ beside base_list."""
+    folder = Path(base_list).parent / "components"
+    return sorted(p.name for p in folder.iterdir() if p.is_dir())
+
+
+def component_list(base_list, name: str) -> Path:
+    """Component <name>'s list named like base_list, in deploy/components/<name>/ beside
+    it. The component may leave the list out: it then adds nothing."""
+    if name not in component_names(base_list):
+        raise SystemExit(
+            "no component {}: not one of {}".format(
+                name, ", ".join(component_names(base_list))
+            )
+        )
+    return Path(base_list).parent / "components" / name / Path(base_list).name
+
+
+def component_lists(base_list, names=None) -> list:
+    """The lists named like base_list that the named components (default: all of them,
+    as if a site enabled each) have."""
+    if names is None:
+        names = component_names(base_list)
+    return [p for p in (component_list(base_list, n) for n in names) if p.is_file()]
+
+
+def component_contract(required_vars, names=None) -> tuple:
+    """(required, rules): required-vars.txt's names plus the named components' (default:
+    all of them), and the rules on their lines (load_rules)."""
+    required, rules = load_required(required_vars), {}
+    for path in component_lists(required_vars, names):
+        required += load_required(path)
+        rules.update(load_rules(path))
+    return required, rules
+
+
+def component_requires(base_list, name: str) -> list:
+    """The components <name>'s requires.txt names, one per line: a site that enables
+    <name> enables those too. Empty without the file."""
+    path = Path(base_list).parent / "components" / name / "requires.txt"
+    return load_required(path) if path.is_file() else []
+
+
+def unrequired(base_list, names: list) -> list:
+    """A problem for each component that names requires but leaves out."""
+    return [
+        "component {} requires component {}: pass --component {} too".format(
+            name, need, need
+        )
+        for name in names
+        for need in component_requires(base_list, name)
+        if need not in names
+    ]
+
+
+def load_rules(path) -> dict:
+    """{name: rule} from a component's required-vars.txt. After a name, `default=<the
+    rest of the line>` is what this tool fills in when the site's values leave the var
+    out (${var} names another), and `must=<value>` is a value the component needs."""
+    rules = {}
+    for ln in Path(path).read_text().splitlines():
+        if ln.strip() and not ln.lstrip().startswith("#"):
+            name, _, rule = ln.strip().partition(" ")
+            rule = rule.strip()
+            if rule and not rule.startswith(("default=", "must=")):
+                raise ValueError("{}: unknown rule {}".format(name, rule))
+            rules[name] = rule
+    return rules
+
+
+def component_defaults(rules: dict, values: dict) -> dict:
+    """The default= rules, each ${var} filled from the site's values."""
+    return {
+        name: re.sub(
+            r"\$\{(\w+)\}", lambda m: str(values[m.group(1)]), rule[len("default=") :]
+        )
+        for name, rule in rules.items()
+        if rule.startswith("default=")
+    }
+
+
+def unmet(data: dict, rules: dict) -> list:
+    """The must= rules the cluster-vars break."""
+    return [
+        '{} must be "{}" for this component'.format(name, rule[len("must=") :])
+        for name, rule in sorted(rules.items())
+        if rule.startswith("must=") and data.get(name) != rule[len("must=") :]
     ]
 
 
@@ -176,12 +271,14 @@ def derive(values: dict) -> dict:
     return out
 
 
-def build(values: dict, required: list) -> dict:
+def build(values: dict, required: list, rules: dict = None) -> dict:
     """Full cluster-vars data: derived keys + pass-through of every other
     required var straight from the input (stringified, ConfigMap data is strings;
-    a list becomes the comma-separated form the charts take).
+    a list becomes the comma-separated form the charts take). ``rules`` are the
+    enabled components' (load_rules).
     """
     values = {**DEFAULTS, **values}
+    values = {**component_defaults(rules or {}, values), **values}
     for key, default in SITE_NAMES.items():
         if key in values:
             values[key] = str(values[key]).strip() or default
@@ -238,16 +335,26 @@ def main(argv=None) -> None:
         default=str(DEFAULT_REQUIRED),
         help="path to deploy/required-vars.txt (default: repo copy)",
     )
+    ap.add_argument(
+        "--component",
+        action="append",
+        default=[],
+        help="an optional component the site enables (deploy/components/<name>); repeatable",
+    )
     ap.add_argument("--name", default="cluster-vars", help="ConfigMap metadata.name")
     ap.add_argument("--namespace", default="", help="optional metadata.namespace")
     ap.add_argument("-o", "--output", default="", help="output path (default: stdout)")
     args = ap.parse_args(argv)
 
     values = json.loads(Path(args.values).read_text())
-    required = load_required(args.required_vars)
+    problems = unrequired(args.required_vars, args.component)
+    if problems:
+        sys.stderr.write("".join(p + "\n" for p in problems))
+        raise SystemExit(1)
+    required, rules = component_contract(args.required_vars, args.component)
 
     try:
-        data = build(values, required)
+        data = build(values, required, rules)
     except KeyError as exc:
         sys.stderr.write("missing derivation input in --values: {}\n".format(exc))
         raise SystemExit(1)
@@ -259,6 +366,11 @@ def main(argv=None) -> None:
             sys.stderr.write("  MISSING (declared but not produced): {}\n".format(k))
         for k in extra:
             sys.stderr.write("  EXTRA (produced but not declared): {}\n".format(k))
+        raise SystemExit(1)
+
+    problems = unmet(data, rules)
+    if problems:
+        sys.stderr.write("".join(p + "\n" for p in problems))
         raise SystemExit(1)
 
     bad = unquotable(data)
@@ -275,6 +387,14 @@ def main(argv=None) -> None:
             "with a letter or digit, and may be at most 64 characters\n".format(
                 ", ".join(bad)
             )
+        )
+        raise SystemExit(1)
+
+    if "xnat_site_id" in data and not XNAT_SITE_ID.fullmatch(data["xnat_site_id"]):
+        sys.stderr.write(
+            "xnat_site_id must start with a letter and hold only letters, digits and "
+            "underscores, at most 24 characters; put a name with spaces in "
+            "xnat_site_name\n"
         )
         raise SystemExit(1)
 

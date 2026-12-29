@@ -63,22 +63,12 @@
             url: >-
               postgresql://{{ launchpad_postgres_user }}:{{ launchpad_postgres_password | urlencode | replace('/', '%2F') }}@{{ db_host }}:{{ db_port }}/{{ launchpad_database }}?sslmode=no-verify
 
-- name: Read the launchpad's security headers middleware
-  kubernetes.core.k8s_info:
-    api_version: traefik.io/v1alpha1
-    kind: Middleware
-    name: security-headers-app-csp
-    namespace: '{{ traefik_namespace }}'
-  register: _launchpad_headers_middleware
-
-# Traefik drops a route whose middleware is missing, which would take the launchpad down.
 - name: Require the launchpad's security headers middleware
-  ansible.builtin.assert:
-    that: _launchpad_headers_middleware.resources | length > 0
-    fail_msg: >-
-      Middleware {{ traefik_namespace }}/security-headers-app-csp is missing. Run
-      `make config-traefik` before `make install-launchpad`.
-    quiet: true
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: require_middleware
+  vars:
+    required_middleware: security-headers-app-csp
 
 - name: Deploy Launchpad
   ansible.builtin.include_role:
