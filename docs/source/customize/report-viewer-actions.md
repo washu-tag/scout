@@ -39,21 +39,28 @@ name whether it's set through one of these inventory variables or directly in
 variables render into. See `ansible/inventory.example.yaml` for a commented-out example
 block, including the custom-action secrets shape.
 
+On a GitOps install (the signed config artifact under `deploy/`), set the same chart keys
+(`actions.explainSearch`, `actions.downloadCsv`, `actions.custom`, `actions.discovery`)
+in an optional `report-viewer-site-values` ConfigMap, key `values.yaml`, in the analytics
+namespace. A backend-call action's `invokeToken` is a credential, so put `actions.custom`
+in the `report-viewer-site-secret-values` Secret (same key) instead; see "Report viewer
+site values" in `deploy/README.md`.
+
 ```{warning}
-**This entire feature — and report-viewer's browser-facing UI in general — is on-prem
-only**, though the reason has shifted. Visibility, `requiredRole`, and every button in
+**This entire feature, and report-viewer's browser-facing UI in general, is on-prem
+only when deployed through Ansible**, though the reason has shifted. Visibility, `requiredRole`, and every button in
 the toolbar are gated by a Bearer JWT report-viewer validates against Keycloak; Traefik's
 report-viewer-scoped forwardAuth middleware injects that bearer on every request through
 the ingress, including the SPA's own, so the auth mechanism itself no longer structurally
 depends on Traefik the way the old oauth2-proxy-header path did (ADR 0039's original
-limitation). What's still missing is simpler: **report-viewer has no aws-mode Ingress at
-all yet** (ADR 0035's Consequences list only Superset and Keycloak as landed there). If
-you're deploying report-viewer in aws mode, nothing here will be reachable at all — not
-because the auth check can't work, but because there's no ingress path for aws-mode
-traffic to reach report-viewer in the first place. Closing that gap would need its own
-aws-mode Ingress plus wiring `forwarded_token_header` to ALB's forwarded token
-(`REPORT_VIEWER_FORWARDED_TOKEN_HEADER`), which Path 1 already supports — undesigned,
-not attempted here.
+limitation). What's still missing is simpler: **the Ansible role ships no aws-mode
+Ingress for report-viewer** (ADR 0035's Consequences list only Superset and Keycloak as
+landed there). If you're deploying report-viewer in aws mode through Ansible, nothing
+here will be reachable at all — not because the auth check can't work, but because
+there's no ingress path for aws-mode traffic to reach report-viewer in the first place.
+The GitOps config artifact closes that gap: its aws edge adds an ALB Ingress with
+Keycloak OIDC and sets `REPORT_VIEWER_FORWARDED_TOKEN_HEADER` to the ALB's forwarded
+access token (`X-Amzn-Oidc-Accesstoken`), which Path 1 already supports.
 ```
 
 ## Toggling and gating the built-in buttons

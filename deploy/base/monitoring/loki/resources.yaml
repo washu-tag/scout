@@ -1,0 +1,85 @@
+# Loki (on-prem monitoring, ADR 0035 mode set): the grafana-community/loki chart in
+# Monolithic mode on the in-cluster MinIO, as the Ansible loki role deploys it on-prem.
+# Buckets ${loki_*_bucket} and the ${s3_loki_writer} MinIO user come from storage-ready
+# (base/minio/tenant). Namespace ${prometheus_namespace} and the HelmRepository are owned
+# by monitoring-foundation (dependsOn), not declared here.
+#
+# Secrets never in git: loki-secrets (AWS_ACCESS_KEY_ID = the loki-writer user,
+# AWS_SECRET_ACCESS_KEY = its secret) is rendered by secrets-ready.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  # Release name = the Ansible role's, so the gateway Service is loki-gateway, which
+  # Alloy and Grafana's datasource name.
+  name: loki
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Version pinned in versions.yaml (loki_helm_chart_version); literal mirror, Renovate
+  # bumps both.
+  chart:
+    spec:
+      chart: loki
+      # renovate: datasource=helm registryUrl=https://grafana-community.github.io/helm-charts depName=loki
+      version: '18.13.8'
+      sourceRef:
+        kind: HelmRepository
+        name: grafana-community
+        namespace: '${prometheus_namespace}'
+  # loki-defaults < loki-site-values (deploy/README.md) < spec.values, which holds the
+  # single-binary topology, schema and MinIO storage wiring.
+  valuesFrom:
+    - kind: ConfigMap
+      name: loki-defaults
+    - kind: ConfigMap
+      name: loki-site-values
+      optional: true
+  values:
+    loki:
+      auth_enabled: false
+      commonConfig:
+        replication_factor: 1
+      schemaConfig:
+        configs:
+          - from: '2024-04-01'
+            store: tsdb
+            object_store: s3
+            schema: v13
+            index:
+              prefix: loki_index_
+              period: 24h
+      storage:
+        type: s3
+        bucketNames:
+          chunks: '${loki_chunks_bucket}'
+          ruler: '${loki_ruler_bucket}'
+          admin: '${loki_admin_bucket}'
+        s3:
+          endpoint: 'minio.${minio_tenant_namespace}.svc.cluster.local'
+          insecure: true
+          s3ForcePathStyle: true
+          region: '${s3_region}'
+    minio:
+      enabled: false
+    deploymentMode: Monolithic
+    singleBinary:
+      replicas: 1
+      extraEnv:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: loki-secrets
+              key: AWS_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: loki-secrets
+              key: AWS_SECRET_ACCESS_KEY
+    # The chart defaults these to 3 and fails validation if they coexist with singleBinary
+    backend:
+      replicas: 0
+    read:
+      replicas: 0
+    write:
+      replicas: 0

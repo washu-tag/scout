@@ -5,14 +5,21 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
+import ansible_render as ar
 from gen_cluster_vars import (
     DOUBLE_QUOTED,
+    XNAT_SITE_ID,
     bad_site_names,
     build,
     check,
+    component_list,
+    component_names,
+    component_requires,
     derive,
     load_required,
+    load_rules,
     main,
     render_configmap,
     unquotable,
@@ -254,6 +261,209 @@ def test_site_names_outside_the_rule_fail_closed(values, tmp_path, key, name):
     with pytest.raises(SystemExit):
         main(["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)])
     assert not out.exists()
+
+
+def test_a_component_adds_its_vars_with_the_ansible_role_defaults(values, required):
+    path = component_list(REQUIRED, "xnat")
+    xnat, rules = load_required(path), load_rules(path)
+    assert "xnat_namespace" not in build(values, required)
+    data = build(values, required + xnat, rules)
+    assert check(data, required + xnat) == ([], [])
+    role, common = ar.defaults("xnat"), ar.defaults("scout_common")
+    resources, params = (
+        role["xnat_postgres_resources_default"],
+        role["xnat_postgres_parameters"],
+    )
+    want = {
+        "xnat_namespace": common["xnat_namespace"],
+        "xnat_admin_email": "admin@" + values["server_hostname"],
+        "xnat_smtp_enabled": str(role["xnat_smtp_enabled"]).lower(),
+        "xnat_postgres_cpu_request": resources["requests"]["cpu"],
+        "xnat_postgres_cpu_limit": str(resources["limits"]["cpu"]),
+        "xnat_postgres_memory_request": resources["requests"]["memory"],
+        "xnat_postgres_memory_limit": resources["limits"]["memory"],
+        "xnat_postgres_max_connections": params["max_connections"],
+        "xnat_postgres_shared_buffers": params["shared_buffers"],
+    }
+    for key in xnat:
+        if key in role and key not in want:
+            want[key] = str(role[key])
+    assert {k: data[k] for k in want} == want
+    # GitOps-only: the realm flag, and the xnat-setup Job's rerun knob.
+    assert data["xnat_setup_revision"] == "1"
+    assert set(want) == set(xnat) - {"keycloak_enable_xnat", "xnat_setup_revision"}
+
+
+def test_the_gpu_and_data_generator_defaults_are_the_roles(values, required):
+    def defaults(path):
+        cm = yaml.safe_load((REQUIRED.parent / "base" / path).read_text())
+        return yaml.safe_load(cm["data"]["values.yaml"])
+
+    gpu = ar.defaults("gpu-operator")["gpu_operator_values"]
+    assert defaults("gpu-operator/defaults.yaml") == gpu
+    role = ar.defaults("data-generator")
+    want = {
+        "replicaCount": role["data_generator_replicas"],
+        "resources": role["data_generator_resources_default"],
+        "javaToolOptions": role["data_generator_java_tool_opts"],
+        "volumes": [
+            {"name": "data", "hostPath": {"path": "${data_generator_workspace}"}},
+            {"name": "output", "hostPath": {"path": "${data_generator_output}"}},
+        ],
+    }
+    assert defaults("data-generator/defaults.yaml") == want
+
+
+@pytest.mark.parametrize(
+    "component, role_name",
+    [
+        ("hl7-listener", "hl7-listener"),
+        ("data-explorer", "data_explorer"),
+        ("data-generator", "data-generator"),
+    ],
+)
+def test_component_cluster_var_defaults_are_the_roles(
+    values, required, component, role_name
+):
+    path = component_list(REQUIRED, component)
+    own = load_required(path)
+    data = build(values, required + own, load_rules(path))
+    assert check(data, required + own) == ([], [])
+    role = ar.defaults(role_name)
+    assert {k: data[k] for k in own} == {k: str(role[k]) for k in own}
+
+
+def test_the_hl7_listener_defaults_are_the_roles():
+    cm = yaml.safe_load(
+        (REQUIRED.parent / "base/hl7-listener/listener/defaults.yaml").read_text()
+    )
+    ours = yaml.safe_load(cm["data"]["values.yaml"])
+    role = ar.defaults("hl7-listener")
+
+    def resources(prefix):
+        return {
+            "requests": {
+                "cpu": role[prefix + "_cpu_request"],
+                "memory": role[prefix + "_memory_request"],
+            },
+            "limits": {
+                "cpu": role[prefix + "_cpu_limit"],
+                "memory": role[prefix + "_memory_limit"],
+            },
+        }
+
+    assert ours == {
+        "listener": {
+            "port": role["hl7_listener_port"],
+            "service": {
+                "type": role["hl7_listener_service_type"],
+                "nodePort": role["hl7_listener_node_port"],
+            },
+            "resources": resources("hl7_listener"),
+        },
+        "batcher": {
+            "enabled": role["hl7_batcher_enabled"],
+            "maxPollRecords": role["hl7_batcher_max_poll_records"],
+            "pollTimeoutMs": role["hl7_batcher_poll_timeout_ms"],
+            "batchingIntervalMs": role["hl7_batcher_batching_interval_ms"],
+            "resources": resources("hl7_batcher"),
+        },
+        "testSender": {
+            "enabled": role["hl7_test_sender_enabled"],
+            "period": role["hl7_test_sender_period"],
+            "resources": resources("hl7_test_sender"),
+        },
+    }
+
+
+def test_component_option_adds_its_list_and_its_rules_hold(values, tmp_path):
+    src = tmp_path / "values.json"
+    out = tmp_path / "cluster-vars.yaml"
+    args = ["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)]
+    src.write_text(
+        json.dumps(dict(values, keycloak_enable_xnat="true", xnat_site_id="SCOUT"))
+    )
+    main(args + ["--component", "xnat"])
+    assert 'xnat_site_id: "SCOUT"' in out.read_text()
+    with pytest.raises(SystemExit, match="no component nope"):
+        main(args + ["--component", "nope"])
+    # A folder inside a component is not a component.
+    with pytest.raises(SystemExit, match="no component xnat/on-prem"):
+        main(args + ["--component", "xnat/on-prem"])
+    # The realm's XNAT clients come with the flag.
+    src.write_text(json.dumps(dict(values, keycloak_enable_xnat="false")))
+    with pytest.raises(SystemExit):
+        main(args + ["--component", "xnat"])
+
+
+@pytest.mark.parametrize("site_id", ["WashU XNAT", "1XNAT", "X" * 25, "XNAT-1"])
+def test_xnat_site_ids_outside_the_roles_rule_fail_closed(values, tmp_path, site_id):
+    src = tmp_path / "values.json"
+    src.write_text(
+        json.dumps(dict(values, keycloak_enable_xnat="true", xnat_site_id=site_id))
+    )
+    with pytest.raises(SystemExit):
+        main(
+            ["--values", str(src), "--required-vars", str(REQUIRED)]
+            + ["--component", "xnat", "-o", str(tmp_path / "out.yaml")]
+        )
+
+
+def test_the_xnat_site_id_rule_is_the_roles():
+    tasks = yaml.safe_load((ar.ROLES / "xnat" / "tasks" / "deploy.yaml").read_text())
+    check = next(t for t in tasks if t.get("name") == "Validate the site ID")
+    (that,) = check["ansible.builtin.assert"]["that"]
+    assert "match('^{}$')".format(XNAT_SITE_ID.pattern) in that
+
+
+def test_a_component_needs_the_components_it_requires(values, tmp_path):
+    src = tmp_path / "values.json"
+    out = tmp_path / "cluster-vars.yaml"
+    args = ["--values", str(src), "--required-vars", str(REQUIRED), "-o", str(out)]
+    src.write_text(json.dumps(dict(values, keycloak_enable_xnat="true")))
+    with pytest.raises(SystemExit):
+        main(args + ["--component", "data-explorer"])
+    assert not out.exists()
+    main(args + ["--component", "xnat", "--component", "data-explorer"])
+    assert 'data_explorer_namespace: "data-explorer"' in out.read_text()
+
+
+def test_every_required_component_exists():
+    names = set(component_names(REQUIRED))
+    for name in names:
+        assert set(component_requires(REQUIRED, name)) <= names - {name}, name
+    assert component_requires(REQUIRED, "data-explorer") == ["xnat"]
+    assert component_requires(REQUIRED, "xnat") == []
+
+
+def test_data_explorer_site_values_default_to_the_roles():
+    # The settings a site sets in data-explorer-site-values are left at the chart's
+    # defaults, which must stay the role's.
+    chart = yaml.safe_load(
+        (REQUIRED.parents[1] / "helm/data-explorer/values.yaml").read_text()
+    )
+    role = ar.defaults("data_explorer")
+    for dotted, key in {
+        "subdomain": "subdomain",
+        "llm.url": "llm_url",
+        "llm.model": "llm_model",
+        "llm.api": "llm_api",
+        "downloads.show": "show_downloads",
+        "inactiveProjects.mergeSubjectsByLabel": "merge_inactive_subjects",
+        "maxJsonBytes": "max_json_bytes",
+        "resources": "resources_default",
+    }.items():
+        value = chart
+        for part in dotted.split("."):
+            value = value[part]
+        assert value == role["data_explorer_" + key], dotted
+
+
+def test_component_rules_parse_fail_closed(tmp_path):
+    bad = tmp_path / "required-vars.txt"
+    bad.write_text("a\nb default=x y\nc must=true\nd sometimes\n")
+    with pytest.raises(ValueError, match="d: unknown rule sometimes"):
+        load_rules(bad)
 
 
 if __name__ == "__main__":

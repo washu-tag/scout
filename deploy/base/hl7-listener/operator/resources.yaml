@@ -1,0 +1,39 @@
+# The Strimzi Kafka operator, in the operators namespace, watching the extractor namespace
+# where the Kafka cluster runs (the Ansible hl7-listener role's release). The monitoring
+# base scrapes it there.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: strimzi
+  namespace: '${scout_operators_namespace}'
+spec:
+  interval: 1h
+  url: https://strimzi.io/charts/
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: strimzi-kafka-operator
+  namespace: '${scout_operators_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  chart:
+    spec:
+      chart: strimzi-kafka-operator
+      # renovate: datasource=helm registryUrl=https://strimzi.io/charts/ depName=strimzi-kafka-operator
+      version: '1.2.0'
+      sourceRef:
+        kind: HelmRepository
+        name: strimzi
+        namespace: '${scout_operators_namespace}'
+  # The chart keeps its CRDs in crds/, which Helm alone never upgrades (Ansible applied
+  # the release's CRD bundle instead). Replaced before the upgrade, so a new operator never
+  # runs against an older schema.
+  install:
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  values:
+    watchNamespaces:
+      - '${scout_extractor_namespace}'
