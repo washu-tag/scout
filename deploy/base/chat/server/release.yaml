@@ -65,7 +65,7 @@ spec:
       image:
         repository: ollama/ollama
         # renovate: datasource=docker depName=ollama/ollama
-        tag: '0.40.21'
+        tag: '0.40.25'
       persistentVolume:
         annotations:
           helm.sh/resource-policy: keep
