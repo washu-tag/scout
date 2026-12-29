@@ -19,8 +19,10 @@ if [[ ! -f "$HOME/.pki/nssdb/cert9.db" ]]; then
   certutil -N -d "sql:$HOME/.pki/nssdb" --empty-password
 fi
 certutil -A -d "sql:$HOME/.pki/nssdb" -n scout-ci-ingress -t 'C,,' -i "$tls_dir/ca.crt"
-# superset: the launchpad's Analytics tile. A tile's host that the browser cannot clear ends the sign-in.
-printf '127.0.0.1 scout.test keycloak.scout.test auth.scout.test superset.scout.test\n' | sudo tee -a /etc/hosts >/dev/null
+# superset and jupyter: hosts that the launchpad clears, with the notebook host of the user of
+# run_auth_tests.sh. A host that the browser cannot clear ends the sign-in.
+printf '127.0.0.1 %s\n' scout.test {keycloak,auth,superset,jupyter,scout-authorized-flux-ci-user.jupyter}.scout.test \
+  | sudo tee -a /etc/hosts >/dev/null
 
 python3 - "$tls_dir" <<'PY'
 import json
