@@ -265,7 +265,9 @@ temporary): restart the reconciler with
 `kubectl rollout restart deployment/xnat-role-reconciler -n xnat` (the namespace is
 `xnat_namespace`, by default `xnat`). For a refused Keycloak token or group read run
 `make install-auth`, then `make install-xnat`; the reconciler tries Keycloak again at its
-next check, within a minute.
+next check, within a minute. On a Flux site, bump the cluster-var `xnat_setup_revision`
+in place of `make install-xnat`, and re-import the realm in place of `make install-auth`
+(`deploy/README.md`, XNAT).
 
 ### Tools for the account sync runbook
 
@@ -441,8 +443,8 @@ no create call is planned.
 | A user lost `Administrator` | Look for `event=role_removed` with the login; expected after a Keycloak change. Otherwise check the user's membership of the mapped Keycloak group, and A6. |
 | `event=account_unreadable` | XNAT rejects the login as badly formed, so the reconciler cannot read the account's auth links and never changes the account. Check the account in XNAT and change its XNAT site roles by hand if needed. |
 | The dashboard lists a local account holding a mapped XNAT site role | `event=local_holder`. Decide whether the account is legitimate; otherwise remove the XNAT site role by hand. The reconciler never changes local accounts. |
-| Stop all changes now | Set `xnat_role_reconciler_dry_run: true` and run `make install-xnat`. |
+| Stop all changes now | Set `xnat_role_reconciler_dry_run: true` and run `make install-xnat`. On a Flux site, set `dryRun: true` in `xnat-role-reconciler-site-values`. |
 | Account sync stopped | After account sync is switched off, rolled back, or stopped by "Stop all changes now", an account that account sync disabled stays disabled, also after its user is approved again. List the logins of `event=account_disabled` whose users are approved again. An XNAT site administrator enables each with `PUT /xapi/users/<login>/enabled/true`, only after confirming that the user is the person who held the account. |
 | Remove a person for good | Offboard the user or disable the Keycloak user; never delete the Keycloak user. A new Keycloak user with the same username gets the old XNAT account and its projects once the new user is an enabled approved Scout user. When the Keycloak user was already deleted, a Keycloak admin gives any other person a username other than the deleted one. |
 | Keep one person out of XNAT | Offboard the user or disable the Keycloak user: while account sync is live, a disable made only in XNAT is undone within 15 minutes. For an immediate stop, disable the Keycloak user first, then send `PUT /xapi/users/<login>/enabled/false` as an XNAT site administrator. |
-| Rotate a credential | Change the vault value, then `make install-xnat` (XNAT password) or `make install-auth` and `make install-xnat` (Keycloak client secret). |
+| Rotate a credential | Change the vault value, then `make install-xnat` (XNAT password) or `make install-auth` and `make install-xnat` (Keycloak client secret). On a Flux site, see `deploy/README.md`, XNAT. |

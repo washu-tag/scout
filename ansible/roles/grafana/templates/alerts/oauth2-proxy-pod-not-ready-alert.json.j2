@@ -21,7 +21,7 @@
               "datasourceUid": "prometheus_datasource_01",
               "model": {
                 "editorMode": "code",
-                "expr": "min(kube_pod_container_status_ready{namespace=\"kube-system\", pod=~\"oauth2-proxy-.*\"})",
+                "expr": "min(kube_pod_container_status_ready{namespace=\"[% oauth2_proxy_namespace | default('kube-system') %]\", pod=~\"oauth2-proxy-.*\"})",
                 "instant": true,
                 "intervalMs": 1000,
                 "legendFormat": "__auto",

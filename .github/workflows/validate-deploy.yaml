@@ -25,6 +25,27 @@ on:
       # OPA data-doc drift guard reads the Ansible source; re-run on those too.
       - ansible/roles/opa/defaults/main.yaml
       - ansible/roles/scout_common/defaults/main.yaml
+      # The generated Grafana content (deploy/base/monitoring/grafana-content) is rendered
+      # from these templates; the tooling tests re-render it.
+      - ansible/roles/grafana/templates/**
+      # The jupyter base's files are generated from the role (gen_jupyter_files.py).
+      - ansible/roles/jupyter/**
+      # The hl7-listener component's cluster-var defaults are the role's (a tooling test).
+      - ansible/roles/hl7-listener/defaults/**
+      # The xnat component's copies of the role's files (gen_xnat_files.py), and the
+      # xnat-setup Job's plans, tested against both roles (test_xnat_setup.py).
+      - ansible/roles/xnat/**
+      - ansible/roles/xnat_role_reconciler/**
+      - ansible/filter_plugins/xnat_role_reconciler.py
+      # The data-generator and gpu components' defaults mirror these (test_gen_cluster_vars.py).
+      - ansible/roles/data-generator/defaults/**
+      - ansible/roles/gpu-operator/defaults/**
+      # The data-explorer component's defaults test reads the role's and the chart's.
+      - ansible/roles/data_explorer/defaults/**
+      - helm/data-explorer/values.yaml
+      # The chat component's (gen_chat_files.py).
+      - ansible/roles/open-webui/**
+      - scout-knowledge/**
 
 permissions:
   contents: read
@@ -40,7 +61,9 @@ jobs:
           python-version: '3.12'
       - name: Install test dependencies
         # sqlalchemy: Superset 5.0's pin, for the superset_rds_iam.py engine test.
-        run: python3 -m pip install pytest pyyaml 'sqlalchemy==1.4.54'
+        # jinja2: gen_grafana_content.py and gen_jupyter_files.py render the grafana and
+        # jupyter roles' templates.
+        run: python3 -m pip install pytest pyyaml jinja2 'sqlalchemy==1.4.54'
       - name: Install kustomize
         run: |
           set -euo pipefail
@@ -97,7 +120,7 @@ jobs:
             else
               echo "::error file=$d::kustomize build failed for $d"; fail=1
             fi
-          done < <(find deploy/base deploy/bootstrap -name kustomization.yaml -exec dirname {} \; | sort)
+          done < <(find deploy/base deploy/bootstrap deploy/components -name kustomization.yaml -exec dirname {} \; | sort)
           exit $fail
 
       - name: S3A SSE renders only for aws + s3_sse_type=S3
@@ -136,35 +159,51 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re, sys
+          import yaml
           sys.path.insert(0, "tooling/deploy")
-          from check_secret_templates import flux_files, kustomizations, kustomize_text
-          from gen_cluster_vars import load_required
+          from check_secret_templates import flux_files, flux_kustomizations, kustomize_build
+          from gen_cluster_vars import component_lists, component_requires, load_required
           # Each scout-config Kustomization's render may use only its own postBuild
           # sources (StrictPostBuildSubstitutions fails on the rest), and the Flux files
           # themselves only cluster-vars, which the site's parent substitutes. Unbraced
           # $NAME is matched too, so runtime shell vars stay $$-escaped.
-          lists = {("ConfigMap", "cluster-vars"): set(load_required("deploy/required-vars.txt")),
-                   ("Secret", "scout-secret-values"): set(load_required("deploy/required-secret-values.txt"))}
+          bases = {("ConfigMap", "cluster-vars"): "deploy/required-vars.txt",
+                   ("Secret", "scout-secret-values"): "deploy/required-secret-values.txt"}
+          lists = {k: set(load_required(p)) for k, p in bases.items()}
           cluster_vars = lists[("ConfigMap", "cluster-vars")]
+          # A component's Flux files also have its own lists, and those of the components it
+          # requires, which a site without it needs none of.
+          def own(f):
+              parts = os.path.relpath(f, "deploy").split(os.sep)
+              names = ([parts[1], *component_requires("deploy/required-vars.txt", parts[1])]
+                       if parts[0] == "components" else [])
+              return {k: set().union(*map(load_required, component_lists(p, names)))
+                      for k, p in bases.items()}
           def used(text):
               text = text.replace("$$", "\x00")  # drop $$-escaped literals before matching
               return (set(re.findall(r'\$\{([A-Za-z0-9_]+)[:}]', text))  # ${NAME} / ${NAME:=def}
                       | set(re.findall(r'\$([A-Za-z0-9_]+)', text)))     # unbraced $NAME
+          def substituted(docs):
+              # Flux leaves a resource annotated substitute: disabled as it is.
+              return "\n".join(yaml.safe_dump(d, width=float("inf")) for d in docs
+                               if ((d.get("metadata") or {}).get("annotations") or {}).get(
+                                   "kustomize.toolkit.fluxcd.io/substitute") != "disabled")
           errs, paths = [], set()
           for mode in ("on-prem", "aws"):
               for f in flux_files(mode):
                   errs += [f"{os.path.relpath(f)}: {m} is not in required-vars.txt"
-                           for m in sorted(used(f.read_text()) - cluster_vars)]
-              for path, d in kustomizations(mode):
+                           for m in sorted(used(f.read_text()) - cluster_vars
+                                           - own(f)[("ConfigMap", "cluster-vars")])]
+              for f, path, d in flux_kustomizations(mode):
                   name, pb = d["metadata"]["name"], d["spec"].get("postBuild", {})
                   declared = set(pb.get("substitute", {}))
                   for s in pb.get("substituteFrom", []):
                       if (s["kind"], s["name"]) not in lists:
                           errs.append(f"{name}: substituteFrom {s['kind']}/{s['name']} has no contract list")
-                      declared |= lists.get((s["kind"], s["name"]), set())
+                      declared |= lists.get((s["kind"], s["name"]), set()) | own(f).get((s["kind"], s["name"]), set())
                   paths.add(path)
                   errs += [f"{name} ({path}) uses {m}, which none of its postBuild sources declares"
-                           for m in sorted(used(kustomize_text(path)) - declared)]
+                           for m in sorted(used(substituted(kustomize_build(path))) - declared)]
           if errs:
               print("::error::Add site vars to required-vars.txt (on-prem secret values to required-secret-values.txt),")
               print("::error::or $$-escape runtime shell vars so Flux leaves them literal:")
@@ -198,7 +237,7 @@ jobs:
           while read -r d; do
             grep -qx 'kind: Component' "$d/kustomization.yaml" && continue
             kustomize build "$d" >/dev/null || { echo "::error file=$d::stamped base failed to build"; fail=1; }
-          done < <(find /tmp/stamped/base /tmp/stamped/bootstrap -name kustomization.yaml -exec dirname {} \; | sort)
+          done < <(find /tmp/stamped/base /tmp/stamped/bootstrap /tmp/stamped/components -name kustomization.yaml -exec dirname {} \; | sort)
           exit $fail
 
       - name: OPA data document and reserved usernames match the Ansible source
@@ -251,7 +290,7 @@ jobs:
       - name: Parse Flux Kustomizations + check the DAG (per service_mode)
         run: |
           python3 - <<'PY'
-          import yaml, glob, sys, collections
+          import collections, glob, os, sys, yaml
           # The DAG is mode-agnostic shared files (deploy/flux/*.yaml) UNION exactly one
           # mode set (deploy/modes/{aws,on-prem}/), since a site reconciles the shared set
           # + one mode (ADR 0035). The `storage-ready` gate + the ingress edge live only in
@@ -281,8 +320,29 @@ jobs:
               print("::error::deploy/flux/ must have no subdirs; mode sets live in deploy/modes/"); sys.exit(1)
           shared = glob.glob("deploy/flux/*.yaml")
           rc = 0
+          # An optional component (deploy/components/<name>/, ADR 0031) is a site's third
+          # root: one Flux set per mode it supports, checked here as if enabled.
+          for d in glob.glob("deploy/components/*/*/"):
+              if os.path.basename(d.rstrip("/")) not in ("on-prem", "aws"):
+                  print(f"::error::{d}: a component's subdirs are its on-prem/ and aws/ Flux sets"); rc = 1
+          sys.path.insert(0, "tooling/deploy")
+          from gen_cluster_vars import component_names, component_requires
+          # test_gen_cluster_vars.py checks that each requires.txt names other components.
+          requires = {c: component_requires("deploy/required-vars.txt", c)
+                      for c in component_names("deploy/required-vars.txt")}
           for mode in ("on-prem", "aws"):
-              nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml"))
+              optional = glob.glob(f"deploy/components/*/{mode}/*.yaml")
+              nodes, edges, names = load(shared + glob.glob(f"deploy/modes/{mode}/*.yaml") + optional)
+              # A site may leave a component out, so only a component may depend on one, and
+              # only on one its requires.txt names (which the site then enables too).
+              component = {n: f.split("/")[2] for n, f in nodes.items() if f in optional}
+              bad = sorted({(a, b) for a, b in edges if b in component and a not in component})
+              if bad:
+                  print(f"::error::[{mode}] the base dependsOn an optional component: {bad}"); rc = 1
+              bad = sorted({(a, b) for a, b in edges if a in component and b in component
+                            and component[b] not in [component[a]] + requires[component[a]]})
+              if bad:
+                  print(f"::error::[{mode}] a component dependsOn one its requires.txt does not name: {bad}"); rc = 1
               dups = sorted(n for n, c in names.items() if c > 1)
               if dups:
                   print(f"::error::[{mode}] duplicate Kustomization metadata.name (collide in "
