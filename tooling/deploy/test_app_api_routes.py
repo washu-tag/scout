@@ -1,4 +1,4 @@
-"""The on-prem Ingresses for the background requests of Superset and Temporal (ADR 0051):
+"""The on-prem Ingresses for the background requests of Grafana, Superset and Temporal (ADR 0051):
 an app's own 401 on these paths must not reach the oauth2-proxy-error middleware, which
 would end the user's Scout sign-in."""
 
@@ -11,6 +11,7 @@ from test_valkey_endpoints import DEPLOY, flux_render
 ROLES = DEPLOY.parent / "ansible/roles"
 MIDDLEWARES = "traefik.ingress.kubernetes.io/router.middlewares"
 FOUNDATIONS = {
+    "grafana": "monitoring-foundation",
     "superset": "scout-analytics-foundation",
     "temporal": "scout-extractor-foundation",
 }
@@ -32,9 +33,7 @@ def role_ingress(app):
 
 
 def test_the_base_routes_the_paths_of_the_ansible_roles():
-    """Of every app that deploy/ installs: today not Grafana, the third role with such paths."""
-    apps = [p.parts[-3] for p in ROLES.glob("*/tasks/api_ingress.yaml")]
-    roles = [role_ingress(app) for app in apps if (DEPLOY / "base" / app).is_dir()]
+    roles = [role_ingress(p.parts[-3]) for p in ROLES.glob("*/tasks/api_ingress.yaml")]
     base = (DEPLOY / "base/edge-on-prem/app-api-routes.yaml").read_text()
     assert {d["metadata"]["name"]: routes(d) for d in yaml.safe_load_all(base)} == {
         role["metadata"]["name"]: routes(role) for role in roles
@@ -43,6 +42,10 @@ def test_the_base_routes_the_paths_of_the_ansible_roles():
 
 def page_ingress(app):
     """The app's own Ingress values, which serve its pages."""
+    if app == "grafana":
+        docs = flux_render("modes/on-prem/monitoring.yaml", "grafana")
+        release = next(d for d in docs if d["kind"] == "HelmRelease")
+        return release["metadata"]["namespace"], release["spec"]["values"]["ingress"]
     docs = flux_render(f"flux/{app}.yaml", f"{app}-server")
     edge = next(d for d in docs if d["metadata"]["name"] == f"{app}-edge-on-prem")
     values = yaml.safe_load(edge["data"]["values.yaml"])

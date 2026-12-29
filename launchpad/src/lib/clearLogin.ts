@@ -103,6 +103,11 @@ export function jupyterHubs(setting: string | undefined): JupyterHub[] {
   return listSetting('LAUNCHPAD_JUPYTER_HUBS', setting, isJupyterHub);
 }
 
+// The hosts to clear that no tile names.
+export function clearHosts(setting: string | undefined): string[] {
+  return listSetting('LAUNCHPAD_CLEAR_HOSTS', setting, isHostname);
+}
+
 export function appCookies(setting: string | undefined): AppCookie[] {
   return listSetting('LAUNCHPAD_APP_COOKIES', setting, isAppCookie);
 }

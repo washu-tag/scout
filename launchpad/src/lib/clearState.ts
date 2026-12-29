@@ -17,7 +17,7 @@ export interface ClearMarker {
 
 export interface ClearContext {
   launchpadHost: string;
-  catalogHosts: string[];
+  appHosts: string[];
   hubs: JupyterHub[];
   now: number;
 }
@@ -47,7 +47,7 @@ function labelOf(host: string, context: ClearContext): string {
 }
 
 function siteHosts(context: ClearContext): string[] {
-  return unique([...context.catalogHosts, ...context.hubs.map((hub) => hub.host)]);
+  return unique([...context.appHosts, ...context.hubs.map((hub) => hub.host)]);
 }
 
 // What a change of user clears: the site's hosts, the hosts outside the catalog that the earlier

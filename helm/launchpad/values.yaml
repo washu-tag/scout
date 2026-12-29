@@ -284,7 +284,10 @@ auth:
   # Request header with the user the edge signed in: X-Auth-Request-Preferred-Username behind
   # oauth2-proxy, x-amzn-oidc-identity behind an AWS load balancer.
   edgeUserHeader: ''
-  # jupyterHubs and appCookies name hosts under nextAuthUrl's host.
+  # clearHosts, jupyterHubs and appCookies name hosts under nextAuthUrl's host.
+  # Hosts to clear that no tile names, such as an app that only opens inside another app.
+  # - report-viewer.launchpad.example.com
+  clearHosts: []
   # JupyterHubs whose logins to clear; each must run with cookie_host_prefix_enabled.
   # userHosts: every user's notebook server has a host of its own. While clearAppLogins is on
   # and no hub is listed, the catalog has no Notebooks tile, whose host could not be cleared.

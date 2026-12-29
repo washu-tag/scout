@@ -32,6 +32,10 @@ data:
       # Clear the apps' logins from a browser after a sign-in by another user (ADR 0051).
       clearAppLogins: '${launchpad_clear_app_logins:=true}'
       edgeUserHeader: X-Auth-Request-Preferred-Username
+      jupyterHubs:
+        - { host: 'jupyter.${server_hostname}', userHosts: true }
+      appCookies:
+        - { host: 'chat.${server_hostname}', name: refresh_token, path: /api/v1/auths }
     clearLoginRoute:
       enabled: true
       host: '${server_hostname}'
@@ -54,3 +58,10 @@ data:
       # Off by default in this mode: every app host needs a clear route first (ADR 0051).
       clearAppLogins: '${launchpad_clear_app_logins:=false}'
       edgeUserHeader: x-amzn-oidc-identity
+      # No tile, and the load balancer signs in on its host.
+      clearHosts:
+        - 'report-viewer.${server_hostname}'
+      jupyterHubs:
+        - { host: 'jupyter.${server_hostname}', userHosts: false }
+      appCookies:
+        - { host: 'chat.${server_hostname}', name: refresh_token, path: /api/v1/auths }

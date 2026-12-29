@@ -1111,8 +1111,8 @@ keep JupyterHub's default `subdomain_hook`.
   for the requests that their pages send in the background (`grafana-api`, `superset-api`,
   `temporal-web-api`). Without it, an app page that is left open in a tab of its own ends
   the next user's Scout sign-in. `make all` lets the apps' roles add these Ingresses
-  together with the launchpad. An on-prem GitOps site gets `superset-api` and
-  `temporal-web-api` from the same artifact as the launchpad.
+  together with the launchpad. An on-prem GitOps site gets all three
+  from the same artifact as the launchpad.
 - **The first sign-in in each browser after the upgrade** clears every app login and
   everything the apps stored in that browser. Tell users beforehand to finish or save drafts.
 - **"You are signed out. … could not clear an earlier sign-in from …"** names the hosts
@@ -1157,25 +1157,23 @@ cannot clear, and which Ingress the app needs.
 
 On a GitOps site, `launchpad_clear_app_logins` is a cluster-var (`"true"` or `"false"`), and
 the other settings are values of the `launchpad` HelmRelease: `auth.jupyterHubs`,
-`auth.appCookies` and `auth.clearMarkersSince`. The GitOps base installs and lists
-no JupyterHub and no Chat. A site that runs one lists it with a JSON patch in the `launchpad`
-Flux Kustomization's `patches`:
+`auth.appCookies`, `auth.clearHosts` and `auth.clearMarkersSince`. The GitOps base lists
+Scout's own JupyterHub, Chat's cookie and, on aws, the report viewer's host. A site adds to
+a list with a JSON patch in the `launchpad` Flux Kustomization's `patches`. The patch
+replaces the whole list, so restate the base's entries:
 
 ```yaml
 patches:
   - target: { kind: HelmRelease, name: launchpad }
     patch: |
       - op: add
-        path: /spec/values/auth/jupyterHubs
-        value: [{ host: 'jupyter.${server_hostname}', userHosts: true }]
-      - op: add
-        path: /spec/values/auth/appCookies
-        value: [{ host: 'chat.${server_hostname}', name: refresh_token, path: /api/v1/auths }]
+        path: /spec/values/auth/clearHosts
+        value: ['report-viewer.${server_hostname}', 'my-app.${server_hostname}']
 ```
 
-Without a hub's entry the launchpad shows no Notebooks tile and does not clear JupyterHub's
-login, and without an entry a cookie on a path of its own stays in the browser, both
-without an error. List a JupyterHub only when it runs. On-prem the artifact creates the
+`auth.clearHosts` names the hosts to clear that have no launchpad tile. On aws list every
+such host there, because the load balancer signs in on each host: without an entry, an app
+that opens inside another app can show the earlier user, without an error. On-prem the artifact creates the
 clear route and the `oauth2-proxy-auth` middleware. On aws clearing is off until the site
 takes the edge with the clear routes and turns it on (`deploy/README.md`, "App hosts on
 aws").
