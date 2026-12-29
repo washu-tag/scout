@@ -50,7 +50,7 @@ export function jupyterUserHost(hub: JupyterHub, username: string): string {
   return hub.userHosts ? `${jupyterUserLabel(username)}.${hub.host}` : hub.host;
 }
 
-function expired(name: string, path: string, domain?: string): string {
+export function expired(name: string, path: string, domain?: string): string {
   return `${name}=; Path=${path}; ${domain ? `Domain=${domain}; ` : ''}Max-Age=0; Secure`;
 }
 

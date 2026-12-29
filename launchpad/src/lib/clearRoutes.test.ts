@@ -471,8 +471,38 @@ describe('/api/signout', () => {
   const ended = async (response: Response, redirectUrl: string | null) => {
     assert.strictEqual(response.status, 200);
     assert.deepStrictEqual(await response.json(), { redirectUrl });
-    assert.strictEqual(response.headers.getSetCookie().length, 4);
+    const cookies = response.headers.getSetCookie();
+    assert.strictEqual(cookies.filter((cookie) => cookie.startsWith('AWSELBAuth')).length, 4);
   };
+
+  const signOutPage = 'https://keycloak.scout.test/logout';
+  const edges: [string, string, string, string | null][] = [
+    ['the load balancer let another user in', 'x-amzn-oidc-identity', 'sub-b', null],
+    ['the load balancer let the same user in', 'x-amzn-oidc-identity', 'a', signOutPage],
+    ['oauth2-proxy let another user in', HEADER, 'bob', signOutPage],
+  ];
+  for (const [name, header, value, address] of edges) {
+    it(`goes ${address ? "to the edge's sign-out" : 'back to Scout'} when ${name}`, async () => {
+      keycloak(async () => new Response(null, { status: 204 }));
+      process.env.LAUNCHPAD_EDGE_USER_HEADER = header;
+      process.env.OAUTH2_PROXY_SIGN_OUT_URL = signOutPage;
+      await ended(await call(jwt, { [header]: value }), address);
+    });
+  }
+
+  // The load balancer refuses every later request, next-auth's sign-out too.
+  it("removes every part of the launchpad's session in its own answer", async () => {
+    keycloak(async () => new Response(null, { status: 204 }));
+    const names = ['__Secure-next-auth.session-token.0', '__Secure-next-auth.session-token.1'];
+    const cookie = [...names, '__Host-scout-cleared', 'theme']
+      .map((name) => `${name}=x`)
+      .join('; ');
+    const removed = (await call(null, { cookie })).headers.getSetCookie().slice(4);
+    assert.deepStrictEqual(
+      removed,
+      names.map((name) => `${name}=; Path=/; Max-Age=0; Secure`),
+    );
+  });
 
   it("ends Keycloak's session with the refresh token of the session", async () => {
     const fetched = keycloak(async () => new Response(null, { status: 204 }));
