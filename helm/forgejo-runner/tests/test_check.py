@@ -272,7 +272,7 @@ def test_large_archive_warns(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "content, secret",
+    "content, label",
     [
         ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n", "a private key"),
         ("aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n", "an AWS access key"),
@@ -281,10 +281,11 @@ def test_large_archive_warns(tmp_path):
         (f'"Authorization: Bearer {JWT}"\n', "a signed-in token (JWT)"),
     ],
 )
-def test_secrets_fail_with_line_number(tmp_path, content, secret):
+def test_secrets_fail_with_line_number_and_no_value(tmp_path, content, label):
     found = scan(tmp_path, {"config/settings.py": "# settings\n" + content})
-    assert found.errors == [f"config/settings.py:2 has what looks like {secret}"]
-    assert JWT not in found.errors[0]
+    assert found.errors == [f"config/settings.py:2 has what looks like {label}"]
+    for value in ("b3Blbn", "AKIAIOSFODNN7EXAMPLE", "ghp_", "sk-ant-", JWT):
+        assert value not in found.errors[0]
     assert found.allowable
 
 

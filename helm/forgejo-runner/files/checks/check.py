@@ -81,7 +81,7 @@ PACKAGE_DIRS = {
 CREDENTIAL_NAME = re.compile(
     r"PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY", re.IGNORECASE
 )
-SECRETS = [
+LEAK_PATTERNS = [
     ("a private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")),
     ("an AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     (
@@ -385,11 +385,11 @@ def check_file(path, rel, found, notebooks=True, data=True):
     if b"\0" in head[:8192]:
         return
     text = head.decode("utf-8", errors="replace")
-    for secret, pattern in SECRETS:
+    for label, pattern in LEAK_PATTERNS:
         match = pattern.search(text)
         if match:
             line = text.count("\n", 0, match.start()) + 1
-            found.error(f"{rel}:{line} has what looks like {secret}", True)
+            found.error(f"{rel}:{line} has what looks like {label}", True)
     if notebooks and name.endswith(".ipynb") and has_outputs(path.read_bytes()):
         found.warn(
             f"{rel} has saved cell outputs, which can hold query results;"
@@ -449,10 +449,10 @@ def check_image(rootfs, meta, base, found):
 
     for entry in config.get("Env") or []:
         name, _, value = entry.partition("=")
-        secret = next((s for s, p in SECRETS if p.search(value)), None)
-        if secret:
+        label = next((lb for lb, p in LEAK_PATTERNS if p.search(value)), None)
+        if label:
             found.error(
-                f"ENV {name} holds what looks like {secret}; pass it when the"
+                f"ENV {name} holds what looks like {label}; pass it when the"
                 " container runs instead"
             )
         elif value and CREDENTIAL_NAME.search(name):
