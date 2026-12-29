@@ -1,6 +1,7 @@
 """CI wait/suspend policies must select complete production dependency closures."""
 
 import copy
+import json
 import os
 import shutil
 import subprocess
@@ -9,6 +10,11 @@ import pytest
 import yaml
 
 import check_legs as legs
+
+FIXTURE = legs.REPO / "tooling/deploy/fixtures/cluster-vars.values.json"
+FIXTURE_VARS = {
+    k: v for k, v in json.loads(FIXTURE.read_text()).items() if isinstance(v, str)
+}
 
 
 @pytest.fixture
@@ -23,8 +29,8 @@ def test_both_current_legs_select_their_exact_dependency_closure(graph):
     by_set, deps = graph
     ingest = legs.validate_leg("ingest", legs.LEGS["ingest"], by_set, deps)
     auth = legs.validate_leg("auth", legs.LEGS["auth"], by_set, deps)
-    assert len(ingest) == 16
-    assert len(auth) == 22
+    assert len(ingest) == 17
+    assert len(auth) == 23
     assert set(deps) - auth == {
         "extractor",
         "temporal-server",
@@ -34,6 +40,13 @@ def test_both_current_legs_select_their_exact_dependency_closure(graph):
         "superset-dashboards",
         "launchpad-frame-location",
         "launchpad-db",
+        "report-viewer",
+        "prometheus",
+        "loki",
+        "alloy",
+        "grafana-content",
+        "grafana",
+        "jupyter",
     }
     assert set(legs.LEGS["auth"]["entrypoints"]) <= auth
     assert {
@@ -152,8 +165,8 @@ def test_actual_flux_render_selects_exact_leg(graph, tmp_path, leg_name):
     shutil.copytree(legs.REPO / "deploy", source)
     rendered = {}
     for index, root in enumerate(yaml.safe_load_all(leg["roots"].read_text())):
-        # Dry-run skips substituteFrom API reads; this is the graph's only var.
-        root["spec"]["postBuild"]["substitute"] = {"keycloak_namespace": "scout-core"}
+        # Dry-run skips substituteFrom API reads; the fixture's cluster-vars stand in.
+        root["spec"]["postBuild"]["substitute"] = FIXTURE_VARS
         root_file = tmp_path / ("root-" + str(index) + ".yaml")
         root_file.write_text(yaml.safe_dump(root))
         result = subprocess.run(

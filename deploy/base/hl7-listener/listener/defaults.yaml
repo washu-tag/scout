@@ -1,0 +1,35 @@
+# The Ansible hl7-listener role's values for what a site tunes. A site overrides them in
+# an hl7-listener-site-values ConfigMap (key values.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hl7-listener-defaults
+  namespace: '${scout_extractor_namespace}'
+data:
+  values.yaml: |
+    listener:
+      port: 2575
+      # MLLP from the upstream interface engine.
+      service:
+        type: LoadBalancer
+        nodePort: ''
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}
+    batcher:
+      enabled: true
+      # A batch closes at maxPollRecords, after pollTimeoutMs without a message, or at
+      # batchingIntervalMs, whichever comes first (see the role's defaults).
+      maxPollRecords: 1000
+      pollTimeoutMs: 30000
+      batchingIntervalMs: 1200000
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}
+    # Synthetic messages, for an isolated smoke test only: they would pollute a real feed.
+    testSender:
+      enabled: false
+      period: 5000
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}

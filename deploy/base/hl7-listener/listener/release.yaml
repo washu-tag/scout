@@ -1,0 +1,49 @@
+# The listener (MLLP -> Kafka) and batcher (Kafka -> hl7-raw), as the Ansible role installs
+# them; spec.values is the wiring hl7-listener-site-values can't override.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: hl7-listener
+  namespace: '${scout_extractor_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Scout-owned OCI chart (ADR 0030); placeholder version stamped from the haul.
+  chart:
+    spec:
+      chart: hl7-listener
+      version: '0.0.0'
+      sourceRef:
+        kind: HelmRepository
+        name: scout-charts
+        namespace: '${scout_extractor_namespace}'
+  valuesFrom:
+    - kind: ConfigMap
+      name: hl7-listener-defaults
+    - kind: ConfigMap
+      name: hl7-listener-site-values
+      optional: true
+  values:
+    # Image repo/tag stamped at config-artifact publish; placeholder here.
+    image:
+      repository: ghcr.io/washu-tag/hl7-listener
+      tag: latest
+    # The cluster and topics of base/hl7-listener/kafka.
+    kafka:
+      brokers: 'kafka-kafka-bootstrap.${scout_extractor_namespace}:9092'
+      hl7Topic: hl7-messages
+      batchesTopic: hl7-batches
+    # MinIO with the lake-writer keys the extractor uses (base/secrets-on-prem).
+    batcher:
+      s3:
+        bucket: '${hl7_raw_bucket}'
+        region: '${s3_region}'
+        endpoint: '${s3_endpoint}'
+        overrideEndpoint: true
+        forcePathStyle: ${s3_path_style_access}
+        useDefaultCredentialsProvider: false
+        useSseS3: false
+        staticCredentials: true
+        secretName: s3-secret
+        accessKeyKey: AWS_ACCESS_KEY_ID
+        secretKeyKey: AWS_SECRET_ACCESS_KEY
