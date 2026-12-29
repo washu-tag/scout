@@ -3,7 +3,7 @@
 #
 # Verifies that all protected Scout endpoints reject unauthenticated requests
 # (no cookies, no tokens) and that unprotected endpoints remain accessible.
-# Tests run over both HTTPS and HTTP for the full test matrix.
+# Tests run over both HTTPS and HTTP, except the clear route, which exists only on HTTPS.
 #
 # Usage:
 #   ./auth-curl-tests.sh scout.example.com
@@ -146,6 +146,11 @@ TESTS=(
   minio GET /browser/ 401 "MinIO browser UI"
   minio GET /browser/lake/hl7 401 "MinIO browser HL7 bucket"
 
+  # Clear route of the app hosts (ADR 0051). POST@launchpad: a POST with the launchpad's Origin.
+  superset POST@launchpad /.scout/clear-login 200 "Clear route answers without a sign-in"
+  superset POST /.scout/clear-login 403 "Clear route refuses a POST without Origin"
+  "" GET /.scout/clear-login 401 "No clear route on the launchpad host"
+
   # Keycloak (unprotected — must be accessible for OAuth flows)
   keycloak GET /realms/scout/.well-known/openid-configuration 200 "Keycloak OIDC discovery"
   keycloak GET /realms/scout 200 "Keycloak realm info"
@@ -219,12 +224,19 @@ run_test() {
 
   TOTAL=$((TOTAL + 1))
 
+  local origin=()
+  if [[ "$method" == POST@launchpad ]]; then
+    method=POST
+    origin=(-H "Origin: https://${HOSTNAME}")
+  fi
+
   # Run curl — capture status code and redirect URL
   local output
   local exit_code=0
   output=$(curl -s -o /dev/null \
     -w '%{http_code}\n%{redirect_url}' \
     -X "$method" \
+    ${origin[@]+"${origin[@]}"} \
     --max-redirs 0 \
     -m "$TIMEOUT" \
     "$url" 2>/dev/null) || exit_code=$?
@@ -301,7 +313,7 @@ run_test() {
 echo ""
 printf "${BOLD}AuthZ Tests — Unauthenticated Access${RESET}\n"
 printf "Target: %s\n" "$HOSTNAME"
-printf "Tests:  %d endpoints x 2 protocols (HTTPS + HTTP) = %d tests\n" "$NUM_TESTS" "$((NUM_TESTS * 2))"
+printf "Tests:  %d endpoints over HTTPS and HTTP\n" "$NUM_TESTS"
 echo "============================================================"
 
 for protocol in https http; do
@@ -310,6 +322,9 @@ for protocol in https http; do
   echo "------------------------------------------------------------"
 
   for (( i=0; i<TEST_COUNT; i+=5 )); do
+    if [[ "$protocol" == "http" && "${TESTS[$((i+2))]}" == /.scout/clear-login* ]]; then
+      continue
+    fi
     run_test "$protocol" \
       "${TESTS[$i]}" \
       "${TESTS[$((i+1))]}" \

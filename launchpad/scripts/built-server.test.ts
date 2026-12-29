@@ -5,6 +5,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { request, type IncomingMessage } from 'node:http';
 import { after, before, describe, it } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 const PORT = 3907;
 const ROUTE = '/.scout/clear-login';
@@ -55,7 +56,15 @@ describe('the built server', () => {
       "default-src 'none'; script-src 'self'; frame-ancestors https://scout.test",
     );
     const script = await ask('GET', `${ROUTE}?script=1`, app);
-    assert.doesNotThrow(() => new Function(script.body));
+    assert.strictEqual(script.headers['x-content-type-options'], 'nosniff');
+    const listeners: string[] = [];
+    const frame = {
+      window: {},
+      parent: {},
+      addEventListener: (type: string) => listeners.push(type),
+    };
+    runInNewContext(script.body, frame);
+    assert.deepStrictEqual(listeners, ['message'], 'the served script loads without its bundle');
     assert.match(script.body, /localStorage\.clear/);
     const cleared = await ask('POST', ROUTE, { ...app, origin: 'https://scout.test' });
     assert.strictEqual(cleared.body, '{"cleared":true}');
@@ -63,28 +72,21 @@ describe('the built server', () => {
 
   it('answers no preflight and no other method', async () => {
     for (const method of ['PUT', 'DELETE', 'PATCH'])
-      assert.strictEqual((await ask(method, ROUTE, app)).status, 405);
+      assert.strictEqual((await ask(method, ROUTE, app)).status, 405, method);
     const preflight = await ask('OPTIONS', ROUTE, { ...app, origin: 'https://scout.test' });
     assert.strictEqual(preflight.headers['access-control-allow-origin'], undefined);
     assert.strictEqual(preflight.headers['access-control-allow-headers'], undefined);
   });
 
   it('keeps every other page out of frames, and may call the app hosts', async () => {
-    const { headers } = await ask('GET', '/', { host: 'scout.test' });
-    assert.strictEqual(headers['x-frame-options'], 'DENY');
-    assert.match(
-      String(headers['content-security-policy']),
-      /connect-src 'self' https:\/\/\*\.scout\.test/,
-    );
-  });
-
-  it('does not start with a setting it cannot read', { timeout: 15_000 }, async () => {
-    const broken = start({ PORT: String(PORT + 1), LAUNCHPAD_APP_COOKIES: 'made-up-value' });
-    let log = '';
-    broken.stderr!.on('data', (chunk) => (log += chunk));
-    const [code] = await once(broken, 'exit');
-    assert.strictEqual(code, 1);
-    assert.match(log, /LAUNCHPAD_APP_COOKIES is missing or not valid/);
-    assert.ok(!log.includes('made-up-value'));
+    for (const path of ['/', '/.scout/x', `${ROUTE}/`, `${ROUTE}/x`, `${ROUTE}x`]) {
+      const { headers } = await ask('GET', path, { host: 'scout.test' });
+      assert.strictEqual(headers['x-frame-options'], 'DENY', path);
+      assert.match(
+        String(headers['content-security-policy']),
+        /connect-src 'self' https:\/\/\*\.scout\.test/,
+        path,
+      );
+    }
   });
 });

@@ -135,11 +135,10 @@ describe('the storage script', () => {
     assert.deepStrictEqual(page.posted, answer(true));
   });
 
-  it('is JavaScript that is not cached or sniffed', () => {
+  it('is JavaScript that is not cached', () => {
     const { headers } = storageScript(HOME);
     assert.strictEqual(headers.get('content-type'), 'text/javascript; charset=utf-8');
     assert.strictEqual(headers.get('cache-control'), 'no-store');
-    assert.strictEqual(headers.get('x-content-type-options'), 'nosniff');
   });
 
   it("empties everything on the launchpad's message", async () => {
@@ -190,10 +189,16 @@ describe('the storage script', () => {
     }
   });
 
-  it('works in a browser that cannot list databases or has no service workers', async () => {
-    const page = await run({ listsDatabases: false, workers: false });
+  it('works in a browser that has no service workers', async () => {
+    const page = await run({ workers: false });
     await page.send();
     assert.deepStrictEqual(page.posted, answer(true));
+  });
+
+  it('fails the storage clear in a browser without indexedDB.databases', async () => {
+    const page = await run({ listsDatabases: false });
+    await page.send();
+    assert.deepStrictEqual(page.posted, answer(false));
   });
 });
 
@@ -212,7 +217,9 @@ describe('clearStorage', () => {
         addEventListener: (_: string, listener: () => void) => (onLoad = listener),
         remove: () => events.push('removed'),
       }),
-      body: { append: (frame: { src: string }) => events.push(frame.src) },
+      body: {
+        append: (frame: { src: string; hidden: boolean }) => frame.hidden && events.push(frame.src),
+      },
     },
     addEventListener: (_: string, listener: (event: object) => void) => (onMessage = listener),
     removeEventListener: () => (onMessage = undefined),

@@ -2,47 +2,47 @@
 
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
 
 BASE = {"catalog": {"discovery": {"image": {"tag": "test"}}}}
-# clearSettings.test.ts reads the same file, so the chart and the server agree on the format.
-LISTS = json.loads(
-    Path("launchpad/src/lib/clearSettings.fixture.json").read_text(encoding="utf-8")
-)
+LISTS = {
+    "jupyterHubs": [{"host": "jupyter.scout.example.com", "userHosts": True}],
+    "appCookies": [
+        {"host": "chat.scout.example.com", "name": "refresh_token", "path": "/x"}
+    ],
+}
 ON = {"clearAppLogins": True, "edgeUserHeader": "X-User"}
 NAMES = [
     "LAUNCHPAD_CLEAR_APP_LOGINS",
     "LAUNCHPAD_EDGE_USER_HEADER",
     "LAUNCHPAD_JUPYTER_HUBS",
     "LAUNCHPAD_APP_COOKIES",
-    "LAUNCHPAD_CLEAR_HOSTS",
     "LAUNCHPAD_CLEAR_MARKERS_SINCE",
 ]
 
 
-def template(tmp_path, auth):
+def render(tmp_path, values):
     path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump({**BASE, "auth": auth}))
+    path.write_text(yaml.safe_dump({**BASE, **values}))
     return subprocess.run(
-        ["helm", "template", "t", "helm/launchpad", "-f", str(path)],
+        ["helm", "template", "t", "helm/launchpad", "-n", "core", "-f", str(path)],
         capture_output=True,
         text=True,
     )
 
 
-def env(tmp_path, auth):
-    result = template(tmp_path, auth)
+def objects(tmp_path, values, kind):
+    result = render(tmp_path, values)
     assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
-    (pod,) = [d["spec"]["template"]["spec"] for d in docs if d["kind"] == "Deployment"]
-    return {
-        e["name"]: e.get("value")
-        for e in pod["containers"][0]["env"]
-        if e["name"] in NAMES
-    }
+    return [d for d in yaml.safe_load_all(result.stdout) if d and d["kind"] == kind]
+
+
+def env(tmp_path, auth):
+    (pod,) = objects(tmp_path, {"auth": auth}, "Deployment")
+    variables = pod["spec"]["template"]["spec"]["containers"][0]["env"]
+    return {e["name"]: e.get("value") for e in variables if e["name"] in NAMES}
 
 
 def test_defaults_add_nothing(tmp_path):
@@ -57,7 +57,6 @@ def test_all_settings_reach_the_server(tmp_path):
     assert got["LAUNCHPAD_EDGE_USER_HEADER"] == "X-User"
     assert json.loads(got["LAUNCHPAD_JUPYTER_HUBS"]) == LISTS["jupyterHubs"]
     assert json.loads(got["LAUNCHPAD_APP_COOKIES"]) == LISTS["appCookies"]
-    assert json.loads(got["LAUNCHPAD_CLEAR_HOSTS"]) == LISTS["clearHosts"]
     assert got["LAUNCHPAD_CLEAR_MARKERS_SINCE"] == since
 
 
@@ -67,61 +66,18 @@ def test_switch_as_boolean_or_text(tmp_path, switch, on):
     assert got.get("LAUNCHPAD_CLEAR_APP_LOGINS") == ("true" if on else None)
 
 
-@pytest.mark.parametrize(
-    "auth,message",
-    [
-        ({"clearAppLogins": True}, "auth.clearAppLogins needs auth.edgeUserHeader"),
-        ({"clearAppLogins": "yes"}, "auth.clearAppLogins must be true or false"),
-        (
-            {**ON, "keycloak": {"enabled": False}},
-            "auth.clearAppLogins needs auth.keycloak.enabled",
-        ),
-        (
-            {"jupyterHubs": [LISTS["jupyterHubs"][0], {"host": "a", "basePath": "/"}]},
-            "auth.jupyterHubs[1] needs host, basePath and userHosts (true or false)",
-        ),
-        (
-            {"jupyterHubs": [{"host": "a", "basePath": "/", "userHosts": "true"}]},
-            "auth.jupyterHubs[0] needs host, basePath and userHosts (true or false)",
-        ),
-        (
-            {"appCookies": [{"host": "a", "name": "b"}]},
-            "auth.appCookies[0] needs host, name and path",
-        ),
-    ],
-)
-def test_incomplete_settings_do_not_render(tmp_path, auth, message):
-    result = template(tmp_path, auth)
+def test_a_switch_that_is_not_true_or_false_does_not_render(tmp_path):
+    result = render(tmp_path, {"auth": {"clearAppLogins": "yes"}})
     assert result.returncode != 0
-    assert message in result.stderr
+    assert "auth.clearAppLogins must be true or false" in result.stderr
 
 
-ROUTE = {
-    "enabled": True,
-    "host": "scout.example.com",
-    "excludedHosts": ["keycloak.scout.example.com", "auth.scout.example.com"],
-}
+ROUTE = {"enabled": True, "host": "scout.example.com"}
 PATH = "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))"
 
 
-def render(tmp_path, values):
-    path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump({**BASE, **values}))
-    return subprocess.run(
-        ["helm", "template", "t", "helm/launchpad", "-n", "core", "-f", str(path)],
-        capture_output=True,
-        text=True,
-    )
-
-
 def clear_routes(tmp_path, values):
-    result = render(tmp_path, values)
-    assert result.returncode == 0, result.stderr
-    return [
-        d
-        for d in yaml.safe_load_all(result.stdout)
-        if d and d["kind"] == "IngressRoute"
-    ]
+    return objects(tmp_path, values, "IngressRoute")
 
 
 @pytest.mark.parametrize("enabled", [False, "false"])
@@ -142,18 +98,24 @@ def test_clear_route_of_the_app_hosts(tmp_path, enabled):
     (rule,) = route["spec"]["routes"]
     assert rule == {
         "kind": "Rule",
-        "match": "HostRegexp(`^[a-z0-9-]+\\.scout\\.example\\.com$`)"
-        " && !Host(`keycloak.scout.example.com`) && !Host(`auth.scout.example.com`)"
-        f" && {PATH}",
+        "match": f"HostRegexp(`^[a-z0-9-]+\\.scout\\.example\\.com$`) && {PATH}",
         "priority": 20000,
         "services": [{"name": "t-launchpad", "port": 3000}],
     }
 
 
+def test_a_site_cannot_move_the_clear_route(tmp_path):
+    """Below the open-in-launchpad redirect (10000) or off HTTPS, no host could be cleared."""
+    route = {**ROUTE, "priority": 1, "entryPoints": ["web"]}
+    (got,) = clear_routes(tmp_path, {"clearLoginRoute": route})
+    assert got["spec"]["entryPoints"] == ["websecure"]
+    assert got["spec"]["routes"][0]["priority"] == 20000
+
+
 def test_clear_route_of_the_hosts_per_user(tmp_path):
     hubs = [
-        {"host": "jupyter.scout.example.com", "basePath": "/", "userHosts": True},
-        {"host": "hub.scout.example.com", "basePath": "/", "userHosts": False},
+        {"host": "jupyter.scout.example.com", "userHosts": True},
+        {"host": "hub.scout.example.com", "userHosts": False},
     ]
     values = {"clearLoginRoute": ROUTE, "auth": {"jupyterHubs": hubs}}
     (route,) = clear_routes(tmp_path, values)
@@ -164,18 +126,23 @@ def test_clear_route_of_the_hosts_per_user(tmp_path):
     }
 
 
-def test_clear_route_takes_the_host_of_the_ingress(tmp_path):
-    values = {
-        "clearLoginRoute": {"enabled": True},
-        "ingress": {"hosts": [{"host": "home.example.com", "paths": []}]},
-    }
-    (route,) = clear_routes(tmp_path, values)
-    assert r"\.home\.example\.com$" in route["spec"]["routes"][0]["match"]
-
-
 def test_clear_route_without_a_host_does_not_render(tmp_path):
-    result = render(
-        tmp_path, {"clearLoginRoute": {"enabled": True}, "ingress": {"hosts": []}}
-    )
+    result = render(tmp_path, {"clearLoginRoute": {"enabled": True}})
     assert result.returncode != 0
     assert "clearLoginRoute.enabled needs clearLoginRoute.host" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "auth,shown",
+    [
+        pytest.param({}, True, id="clearing off"),
+        pytest.param(ON, False, id="clearing on, no JupyterHub"),
+        pytest.param({**ON, **LISTS}, True, id="clearing on, a JupyterHub"),
+    ],
+)
+def test_no_notebooks_tile_while_its_host_cannot_be_cleared(tmp_path, auth, shown):
+    """A tile's host that cannot be cleared ends the sign-in."""
+    configmaps = objects(tmp_path, {"auth": auth}, "ConfigMap")
+    core = next(c for c in configmaps if c["metadata"]["name"].endswith("-catalog"))
+    chips = yaml.safe_load(core["data"]["core.yaml"])["chips"]
+    assert [c.get("enabled", True) for c in chips if c["id"] == "notebooks"] == [shown]

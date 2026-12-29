@@ -20,12 +20,12 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
-// API routes return JSON, /open only redirects, and /.scout sets a policy of its own.
+// API routes return JSON, /open only redirects, and /.scout/clear-login sets a policy of its own.
 export const config = {
   matcher: [
     {
       source:
-        '/((?!api/|open/|\\.scout/|_next/static|_next/image|favicon\\.ico|scout\\.svg|scout\\.png).*)',
+        '/((?!api/|open/|\\.scout/clear-login$|_next/static|_next/image|favicon\\.ico|scout\\.svg|scout\\.png).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

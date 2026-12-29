@@ -1,7 +1,6 @@
 ---
-# Grafana's background requests skip oauth2-proxy-error, which would answer the app's own
-# 401 with the sign-in page and end the user's Scout sign-in (ADR 0051). They keep the
-# auth check.
+# Without oauth2-proxy-error, which would turn the app's own 401 into the sign-in page and end
+# the Scout sign-in (ADR 0051). The auth check stays.
 - name: Route Grafana's background requests
   kubernetes.core.k8s:
     state: present
@@ -23,15 +22,11 @@
               paths:
                 - path: /api/
                   pathType: Prefix
-                  backend:
+                  backend: &grafana
                     service:
                       name: grafana
                       port:
                         number: 80
                 - path: /apis/
                   pathType: Prefix
-                  backend:
-                    service:
-                      name: grafana
-                      port:
-                        number: 80
+                  backend: *grafana

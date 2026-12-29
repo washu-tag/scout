@@ -1,0 +1,49 @@
+# The group of the launchpad and Keycloak, as in ../edge-aws. A site that names none gets a
+# name here: the clear Ingress joins only a named group.
+- op: add
+  path: /metadata/annotations/alb.ingress.kubernetes.io~1group.name
+  value: ${alb_group_name:=scout-superset}
+- op: replace
+  path: /spec/ingressClassName
+  value: '${superset_alb_class:=alb}'
+# The load balancer's own sign-in callback is a page load too, and must not be redirected.
+- op: add
+  path: /spec/rules/0
+  value:
+    host: 'superset.${server_hostname}'
+    http:
+      paths:
+        - path: /oauth2/idpresponse
+          pathType: Exact
+          backend:
+            service:
+              name: superset
+              port:
+                number: 8088
+- op: add
+  path: /spec/rules/1
+  value:
+    host: 'superset.${server_hostname}'
+    http:
+      paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: open-in-launchpad-none
+              port:
+                name: use-annotation
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: open-in-launchpad-cross-site
+              port:
+                name: use-annotation
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: open-in-launchpad-same-site
+              port:
+                name: use-annotation

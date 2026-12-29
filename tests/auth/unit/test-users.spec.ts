@@ -82,20 +82,19 @@ test('the users of the two-user spec have fixed names', () => {
   expect(appLoginUsernames).toEqual([...ADMINS, 'app-login-member']);
 });
 
-test('the next run strips the administrators that a killed run left enabled', async () => {
-  const users = leftEnabled();
-  const restore = fakeKeycloak(users);
-  await globalSetup().finally(restore);
-  for (const name of ADMINS) expect(users[name]).toEqual(cleaned);
-  expect(users.authorized).toEqual({ credentials: ['password'], groups: ['scout-user'] });
-});
-
-test('the end of a run strips the administrators whose spec did not clean up', async () => {
-  const users = leftEnabled();
-  const restore = fakeKeycloak(users);
-  await globalTeardown().finally(restore);
-  for (const name of ADMINS) expect(users[name]).toEqual(cleaned);
-});
+const created = { credentials: ['password'], groups: ['scout-user'] };
+for (const [title, run, authorized] of [
+  ['the next run strips the administrators that a killed run left enabled', globalSetup, created],
+  ['the end of a run strips the administrators whose spec did not clean up', globalTeardown],
+] as const) {
+  test(title, async () => {
+    const users = leftEnabled();
+    const restore = fakeKeycloak(users);
+    await run().finally(restore);
+    for (const name of ADMINS) expect(users[name]).toEqual(cleaned);
+    expect(users.authorized).toEqual(authorized);
+  });
+}
 
 test('one user that cannot be cleaned does not keep the others enabled', async () => {
   const users = leftEnabled();

@@ -166,6 +166,9 @@ hub:
       auth_refresh_age: {{ keycloak_access_token_lifespan | int // 5 }}
     JupyterHub:
       subdomain_host: 'jupyter.{{ server_hostname }}'
+      # Every login cookie of the hub and of a notebook server then has the path /, so the
+      # launchpad's clear route receives and expires it (ADR 0051).
+      cookie_host_prefix_enabled: true
       authenticator_class: 'oauthenticator.generic.GenericOAuthenticator'
     GenericOAuthenticator:
       login_service: 'Keycloak'

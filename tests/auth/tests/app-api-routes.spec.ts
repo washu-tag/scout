@@ -14,6 +14,8 @@ const backgroundRequests = [
   { app: 'grafana', method: 'GET', path: '/apis/dashboard.grafana.app/v1beta1/namespaces/default' },
   { app: 'superset', method: 'GET', path: '/api/v1/me/' },
   { app: 'superset', method: 'POST', path: '/superset/explore_json/' },
+  { app: 'superset', method: 'GET', path: '/tabstateview/1' },
+  { app: 'superset', method: 'GET', path: '/datasource/get/table/1/' },
   { app: 'temporal', method: 'GET', path: '/api/v1/namespaces' },
   { app: 'temporal', method: 'GET', path: '/auth/refresh' },
 ];

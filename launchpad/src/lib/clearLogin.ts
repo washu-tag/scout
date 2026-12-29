@@ -3,19 +3,20 @@ import { domainToASCII } from 'node:url';
 
 export interface JupyterHub {
   host: string;
-  basePath: string;
   // Each user's notebook server has a host of its own, <label>.<host>.
   userHosts: boolean;
 }
 
-// A login cookie on a path of its own, which the browser does not send to the clear route.
-export interface AppCookie {
+// A login cookie of an app. The browser does not send one on a path of its own to the clear route.
+interface AppCookie {
   host: string;
   name: string;
   path: string;
 }
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// A name the browser sent: visible ASCII without the separators of a Set-Cookie header.
+const RECEIVED_NAME = /^[!-+\--:<>-~]+$/;
 const HOSTNAME = /^[a-z0-9.-]+$/;
 const ALB_COOKIES = [0, 1, 2, 3].map((shard) => `AWSELBAuthSessionCookie-${shard}`);
 
@@ -25,34 +26,19 @@ export function expiredAlbCookies(): string[] {
 
 export function cookieNames(header: string | null): string[] {
   const names = (header ?? '').split(';').map((pair) => pair.split('=')[0].trim());
-  return [...new Set(names.filter((name) => COOKIE_NAME.test(name)))];
+  return [...new Set(names.filter((name) => RECEIVED_NAME.test(name)))];
 }
 
 export function isClearableHost(host: string, launchpadHost: string, unframed: string[]): boolean {
-  return HOSTNAME.test(host) && host.endsWith(`.${launchpadHost}`) && !unframed.includes(host);
-}
-
-// Python's urllib.parse.quote, which also escapes the characters encodeURIComponent keeps.
-function quote(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
-export function jupyterCookieName(username: string): string {
-  return `jupyterhub-user-${quote(username.toLowerCase()).replaceAll('%2F', '/')}`;
-}
-
-function jupyterUserPath(username: string): string {
-  return quote(username.toLowerCase()).replaceAll('%40', '@');
+  const labels = host.endsWith(`.${launchpadHost}`) ? host.slice(0, -launchpadHost.length - 1) : '';
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(labels) && !unframed.includes(host);
 }
 
 // JupyterHub's default subdomain_hook_idna.
 export function jupyterUserLabel(username: string): string {
   const name = username.toLowerCase();
   if (/^(?!\d+$)(?!-)(?!.*--)[a-z0-9-]{1,63}(?<!-)$/.test(name)) return name;
-  if (!name.includes('.') && /[^ -~]/.test(name)) {
+  if (!/\.|^-|-$|--/.test(name) && /[^ -~]/.test(name)) {
     const ascii = domainToASCII(name);
     if (/^xn--[a-z0-9-]{1,59}$/.test(ascii)) return ascii;
   }
@@ -65,40 +51,17 @@ export function jupyterUserHost(hub: JupyterHub, username: string): string {
 }
 
 function expired(name: string, path: string, domain?: string): string {
-  return `${name}=; Path=${path}; ${domain ? `Domain=${domain}; ` : ''}Max-Age=0; Secure; HttpOnly`;
+  return `${name}=; Path=${path}; ${domain ? `Domain=${domain}; ` : ''}Max-Age=0; Secure`;
 }
 
-// The Set-Cookie headers that remove an app host's login. A cookie the browser does not send
-// here, because it belongs to a path, is named: JupyterHub's and `named`.
-export function expiredCookies(
-  host: string,
-  received: string[],
-  hubs: JupyterHub[],
-  username?: string,
-  named: AppCookie[] = [],
-): string[] {
-  const cookies = [
+// The Set-Cookie headers that clear an app host's login. A cookie the browser does not send
+// here, because it belongs to a path, is in `named`.
+export function expiredCookies(host: string, received: string[], named: AppCookie[]): string[] {
+  return [
     ...received.flatMap((name) => [expired(name, '/'), expired(name, '/', host)]),
     ...expiredAlbCookies(),
     ...named.filter((cookie) => cookie.host === host).map(({ name, path }) => expired(name, path)),
   ];
-  for (const hub of hubs) {
-    const base = hub.basePath.replace(/\/+$/, '');
-    if (host === hub.host) {
-      cookies.push(
-        expired('jupyterhub-hub-login', `${base}/hub/`),
-        expired('_xsrf', `${base}/hub/`),
-        expired('jupyterhub-session-id', `${base}/`, hub.userHosts ? hub.host : undefined),
-      );
-    }
-    if (username && host === jupyterUserHost(hub, username)) {
-      const path = `${base}/user/${jupyterUserPath(username)}/`;
-      const name = jupyterCookieName(username);
-      if (COOKIE_NAME.test(name)) cookies.push(expired(name, path));
-      cookies.push(expired('_xsrf', path));
-    }
-  }
-  return cookies;
 }
 
 function isPath(value: unknown): value is string {
@@ -107,7 +70,7 @@ function isPath(value: unknown): value is string {
 
 function isJupyterHub(value: unknown): value is JupyterHub {
   const hub = value as JupyterHub | null;
-  return isHostname(hub?.host) && isPath(hub.basePath) && typeof hub.userHosts === 'boolean';
+  return isHostname(hub?.host) && typeof hub.userHosts === 'boolean';
 }
 
 function isAppCookie(value: unknown): value is AppCookie {
@@ -142,9 +105,4 @@ export function jupyterHubs(setting: string | undefined): JupyterHub[] {
 
 export function appCookies(setting: string | undefined): AppCookie[] {
   return listSetting('LAUNCHPAD_APP_COOKIES', setting, isAppCookie);
-}
-
-// Hosts to clear that no chip of the catalog names.
-export function clearHosts(setting: string | undefined): string[] {
-  return listSetting('LAUNCHPAD_CLEAR_HOSTS', setting, isHostname);
 }

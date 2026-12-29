@@ -164,6 +164,10 @@ validate; anything else (e.g. `javascript:`) rejects the whole chip. A rooted pa
 means exactly one leading slash — protocol-relative `//host` values, which the browser
 would resolve off-site, are rejected too.
 
+On a site that clears app logins, the host of every enabled chip under the Scout host must
+answer the check in {ref}`App Logins on a Shared Browser <launchpad-app-logins>`. When a
+host does not, the launchpad ends the sign-in at every change of user on a browser.
+
 Every chip also appears in the launchpad's navigation rail: the `core` group's chips at
 the top, then one entry per other group, a menu when it has more than one chip, with
 admin-only groups last. A group with a `railTitle` lists its chips one by one under that

@@ -4,8 +4,7 @@ import { resolveHref } from './catalog/assemble';
 import { loadCatalog } from './catalog/load';
 import type { Catalog, ChipLink } from './catalog/types';
 import { unframedHosts } from './catalog/request';
-import { clearHosts, isClearableHost, jupyterHubs } from './clearLogin';
-import { markersSince } from './clearSettings';
+import { isClearableHost, jupyterHubs } from './clearLogin';
 import type { ClearContext, ClearMarker } from './clearState';
 
 const MARKER_COOKIE = '__Host-scout-cleared';
@@ -26,16 +25,20 @@ export function requestHost(req: NextRequest): string {
   return (req.headers.get('host') ?? '').split(':')[0].toLowerCase();
 }
 
-export function sameOrigin(req: NextRequest): boolean {
+export function fromLaunchpad(req: NextRequest): boolean {
   const origin = req.headers.get('origin');
   return origin !== null && origin === launchpadOrigin()?.origin;
 }
 
+const usesAlbIdentity = () =>
+  process.env.LAUNCHPAD_EDGE_USER_HEADER?.toLowerCase() === ALB_IDENTITY;
+
+const usernameOf = (jwt: JWT | null) => (jwt?.username as string | undefined)?.toLowerCase();
+
 // The one identity that the edge and the launchpad both know: the username, or the subject
 // behind an AWS load balancer.
-export function sessionIdentity(jwt: JWT | null): string | undefined {
-  if (process.env.LAUNCHPAD_EDGE_USER_HEADER === ALB_IDENTITY) return jwt?.sub;
-  return (jwt?.username as string | undefined)?.toLowerCase();
+function sessionIdentity(jwt: JWT | null): string | undefined {
+  return usesAlbIdentity() ? jwt?.sub : usernameOf(jwt);
 }
 
 export function edgeIdentity(req: NextRequest): string | undefined {
@@ -43,12 +46,7 @@ export function edgeIdentity(req: NextRequest): string | undefined {
   const value = name ? req.headers.get(name) : null;
   if (!value) return undefined;
   // Node reads header bytes as Latin-1; the edge sends the username in UTF-8.
-  return name === ALB_IDENTITY ? value : Buffer.from(value, 'latin1').toString().toLowerCase();
-}
-
-// Without the edge's user the two sign-ins cannot be compared, so no app may open.
-export function edgeUserMissing(req: NextRequest): boolean {
-  return clearsAppLogins() && edgeIdentity(req) === undefined;
+  return usesAlbIdentity() ? value : Buffer.from(value, 'latin1').toString().toLowerCase();
 }
 
 let warned = false;
@@ -70,9 +68,8 @@ export function hasMarker(req: NextRequest): boolean {
 export async function readRequest(req: NextRequest) {
   const jwt = await getToken({ req });
   return {
-    jwt,
     session: sessionIdentity(jwt),
-    username: (jwt?.username as string | undefined)?.toLowerCase(),
+    username: usernameOf(jwt),
     marker: await readMarker(req.cookies.get(MARKER_COOKIE)?.value),
   };
 }
@@ -87,8 +84,10 @@ async function readMarker(token: string | undefined): Promise<ClearMarker | null
     });
     if (content?.v !== 1) return null;
     const marker = content as unknown as ClearMarker;
-    const since = markersSince(process.env.LAUNCHPAD_CLEAR_MARKERS_SINCE);
-    return marker.clearedAt < since ? null : marker;
+    // A marker from before this time counts as missing: apps may have been used since without
+    // a clear. So does every marker while the setting is not a time.
+    const setting = process.env.LAUNCHPAD_CLEAR_MARKERS_SINCE;
+    return marker.clearedAt >= (setting ? Date.parse(setting) : 0) ? marker : null;
   } catch {
     return null;
   }
@@ -97,9 +96,9 @@ async function readMarker(token: string | undefined): Promise<ClearMarker | null
 export async function markerCookie(marker: ClearMarker | null): Promise<string> {
   const attributes = 'Path=/; HttpOnly; Secure; SameSite=Lax';
   if (!marker) return `${MARKER_COOKIE}=; ${attributes}; Max-Age=0`;
-  const { v, user, username, clearedAt, clean, pending } = marker;
+  const { v, user, username, clearedAt, clean } = marker;
   const value = await encode({
-    token: { v, user, username, clearedAt, clean, pending },
+    token: { v, user, username, clearedAt, clean },
     secret: process.env.NEXTAUTH_SECRET!,
     salt: MARKER_SALT,
     maxAge: MARKER_MAX_AGE,
@@ -114,20 +113,13 @@ export function catalogHosts(catalog: Catalog, launchpad: URL, unframed: string[
   ];
   const origin = { protocol: 'https', host: launchpad.host } as const;
   const hostOf = (link: ChipLink) => new URL(resolveHref(link, origin), launchpad).hostname;
-  return [...new Set(links.map(hostOf))].filter((host) =>
-    isClearableHost(host, launchpad.hostname, unframed),
-  );
+  return links.map(hostOf).filter((host) => isClearableHost(host, launchpad.hostname, unframed));
 }
 
 export async function clearContext(launchpad: URL): Promise<ClearContext> {
   return {
     launchpadHost: launchpad.hostname,
-    catalogHosts: [
-      ...new Set([
-        ...catalogHosts(await loadCatalog(), launchpad, unframedHosts()),
-        ...clearHosts(process.env.LAUNCHPAD_CLEAR_HOSTS),
-      ]),
-    ],
+    catalogHosts: catalogHosts(await loadCatalog(), launchpad, unframedHosts()),
     hubs: jupyterHubs(process.env.LAUNCHPAD_JUPYTER_HUBS),
     now: Date.now(),
   };

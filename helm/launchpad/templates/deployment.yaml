@@ -80,15 +80,11 @@ spec:
             {{- end }}
             {{- if .Values.auth.jupyterHubs }}
             - name: LAUNCHPAD_JUPYTER_HUBS
-              value: {{ include "launchpad.jupyterHubs" . | quote }}
+              value: {{ toJson .Values.auth.jupyterHubs | quote }}
             {{- end }}
             {{- if .Values.auth.appCookies }}
             - name: LAUNCHPAD_APP_COOKIES
-              value: {{ include "launchpad.appCookies" . | quote }}
-            {{- end }}
-            {{- with .Values.auth.clearHosts }}
-            - name: LAUNCHPAD_CLEAR_HOSTS
-              value: {{ toJson . | quote }}
+              value: {{ toJson .Values.auth.appCookies | quote }}
             {{- end }}
             {{- with .Values.auth.clearMarkersSince }}
             - name: LAUNCHPAD_CLEAR_MARKERS_SINCE

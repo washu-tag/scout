@@ -1,3 +1,5 @@
+import type { Origin } from './catalog/assemble';
+import { serviceHost } from './catalog/shell';
 import { hostAccess, type AppAccess, type HostAccess, type OpenResult } from './clearFlow';
 
 type Flow = () => Promise<OpenResult>;
@@ -44,13 +46,26 @@ export function accessOnRetry(access: ShellAccess): ShellAccess {
   return typeof access === 'string' ? 'pending' : { ...access, phase: 'clearing' };
 }
 
-export function chipAccess(access: ShellAccess, href: string): HostAccess {
-  return typeof access === 'string' ? access : hostAccess(access, new URL(href).hostname);
+// `host` is the one that the page in the app's frame moved to.
+export function chipAccess(access: ShellAccess, href: string, host?: string): HostAccess {
+  return typeof access === 'string' ? access : hostAccess(access, host ?? new URL(href).hostname);
 }
 
-// Another tab signed another user in, so this page and its apps are the earlier user's.
-export function userChanged(loadedFor: string | undefined, username: string | undefined): boolean {
-  return Boolean(loadedFor && username && loadedFor !== username);
+// The page of a frame that reports from a Scout host that was not cleared for this user: the
+// frame closes until that host is clean, then opens the page again.
+export function unclearedPage(
+  access: ShellAccess,
+  launchpad: Origin,
+  from: string,
+  href: unknown,
+): { host: string; href: string } | null {
+  if (typeof access === 'string' || !URL.canParse(from)) return null;
+  const sender = new URL(from);
+  const scout =
+    sender.protocol === `${launchpad.protocol}:` && serviceHost(sender.host, launchpad.host);
+  if (!scout || hostAccess(access, sender.hostname) === 'open') return null;
+  const page = typeof href === 'string' && URL.canParse(href) ? new URL(href) : sender;
+  return { host: sender.hostname, href: page.origin === sender.origin ? page.href : sender.href };
 }
 
 // One automatic step per tab in a while, in case it does not help. Without storage there is
@@ -69,15 +84,4 @@ export function claimOnce(
   } catch {
     return false;
   }
-}
-
-// A sign-in or Sign out: with a clear before it, or directly while the setting is off.
-export async function throughClear<T>(
-  clearsAppLogins: boolean,
-  step: () => Promise<unknown>,
-  afterClear: (step: () => Promise<unknown>) => Promise<T>,
-): Promise<T | true> {
-  if (clearsAppLogins) return afterClear(step);
-  await step();
-  return true;
 }

@@ -104,46 +104,13 @@ Called with (list <value> "<key>").
 {{- end }}
 
 {{/*
-"true" when the launchpad clears app logins; fails on settings it cannot do that with.
+"true" when the launchpad clears app logins. Any other text than true or false fails, so a
+typing error cannot turn clearing off.
 */}}
 {{- define "launchpad.clearAppLogins" -}}
-{{- $auth := .Values.auth -}}
-{{- $switch := toString $auth.clearAppLogins -}}
+{{- $switch := toString .Values.auth.clearAppLogins -}}
 {{- if not (has $switch (list "true" "false")) -}}
 {{- fail "auth.clearAppLogins must be true or false" -}}
 {{- end -}}
-{{- if eq $switch "true" -}}
-{{- if not $auth.keycloak.enabled -}}
-{{- fail "auth.clearAppLogins needs auth.keycloak.enabled" -}}
-{{- end -}}
-{{- if not $auth.edgeUserHeader -}}
-{{- fail "auth.clearAppLogins needs auth.edgeUserHeader" -}}
-{{- end -}}
-true
-{{- end -}}
-{{- end }}
-
-{{/*
-The JSON value of auth.jupyterHubs and auth.appCookies.
-*/}}
-{{- define "launchpad.jupyterHubs" -}}
-{{- range $index, $hub := .Values.auth.jupyterHubs -}}
-{{- if not (and $hub.host $hub.basePath (kindIs "bool" $hub.userHosts)) -}}
-{{- fail (printf "auth.jupyterHubs[%d] needs host, basePath and userHosts (true or false)" $index) -}}
-{{- end -}}
-{{- end -}}
-{{- toJson .Values.auth.jupyterHubs -}}
-{{- end }}
-
-{{- define "launchpad.appCookies" -}}
-{{- range $index, $cookie := .Values.auth.appCookies -}}
-{{- if not (and $cookie.host $cookie.name $cookie.path) -}}
-{{- fail (printf "auth.appCookies[%d] needs host, name and path" $index) -}}
-{{- end -}}
-{{- end -}}
-{{- toJson .Values.auth.appCookies -}}
-{{- end }}
-
-{{- define "launchpad.excludedHosts" -}}
-{{- range .Values.clearLoginRoute.excludedHosts }} && !Host(`{{ . }}`){{ end -}}
+{{- if eq $switch "true" -}}true{{- end -}}
 {{- end }}

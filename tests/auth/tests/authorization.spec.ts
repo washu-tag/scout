@@ -141,8 +141,7 @@ test.describe('Authorized Non-Admin User', () => {
 
     // Grafana allows entry to the UI but gives the user no permissions, so we hit the
     // datasources API directly and assert the 403 status code instead of loading the UI.
-    // Wait for the frame's Grafana sign-in first: a 401 from Grafana comes back as the
-    // OAuth2 Proxy sign-in page, which clears the Scout session.
+    // Wait for the frame's Grafana sign-in first: without it, Grafana answers the API with 401.
     await openApp(page, 'grafana');
     expect(await appUser(page, 'grafana')).toBe(authorizedUser.username);
     const response = await page.request.get(`https://grafana.${hostname}/api/datasources/`);
