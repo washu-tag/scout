@@ -985,8 +985,8 @@ report_viewer_action_discovery:
 See [Add or Gate a Report-Viewer Search Action](../customize/report-viewer-actions.md)
 for the full field reference, including the `backend-call` action type and its
 two-secret auth scheme. This feature — and report-viewer's browser-facing UI in
-general — only works in on-prem mode today, because report-viewer has no aws-mode
-Ingress yet (ADR 0035).
+general — only works in on-prem mode when deployed through Ansible, because the role
+ships no aws-mode Ingress (ADR 0035). The GitOps config artifact ships one.
 
 (launchpad-sections)=
 

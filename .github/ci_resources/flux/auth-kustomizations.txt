@@ -3,6 +3,7 @@ scout-core-foundation
 scout-data-foundation
 scout-extractor-foundation
 scout-analytics-foundation
+monitoring-foundation
 secrets-ready
 postgres-operator
 minio-operator

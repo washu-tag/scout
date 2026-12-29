@@ -1,0 +1,123 @@
+# Grafana Alloy (on-prem monitoring, ADR 0035 mode set): a DaemonSet that collects pod logs
+# cluster-wide through the kubelet pod-logs API and ships them to Loki, as the Ansible
+# alloy role deploys it. The relabel rules produce the label set Scout's Grafana dashboards
+# depend on: namespace, pod, container, app, instance, component, node_name, and
+# job (= <namespace>/<app>). Namespace ${prometheus_namespace} and the HelmRepository are
+# owned by monitoring-foundation (dependsOn), not declared here.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alloy
+  namespace: '${prometheus_namespace}'
+spec:
+  interval: 30m
+  timeout: 10m
+  # Version pinned in versions.yaml (alloy_helm_chart_version); literal mirror, Renovate
+  # bumps both.
+  chart:
+    spec:
+      chart: alloy
+      # renovate: datasource=helm registryUrl=https://grafana.github.io/helm-charts depName=alloy
+      version: '1.12.1'
+      sourceRef:
+        kind: HelmRepository
+        name: grafana
+        namespace: '${prometheus_namespace}'
+  # alloy-defaults < alloy-site-values (deploy/README.md) < spec.values, which holds the
+  # log pipeline to Loki and its labels.
+  valuesFrom:
+    - kind: ConfigMap
+      name: alloy-defaults
+    - kind: ConfigMap
+      name: alloy-site-values
+      optional: true
+  values:
+    alloy:
+      # $$ is Flux's escape for Alloy's literal $ (the regex anchors).
+      configMap:
+        content: |
+          discovery.kubernetes "pods" {
+            role = "pod"
+          }
+
+          discovery.relabel "pods" {
+            targets = discovery.kubernetes.pods.targets
+
+            // Strip the controller-hash suffix so the controller name can act as a
+            // fallback for the `app` label.
+            rule {
+              source_labels = ["__meta_kubernetes_pod_controller_name"]
+              regex         = "([0-9a-z-.]+?)(-[0-9a-f]{8,10})?"
+              target_label  = "__tmp_controller_name"
+            }
+
+            // app: first non-empty of app.kubernetes.io/name, app, controller, pod
+            rule {
+              source_labels = [
+                "__meta_kubernetes_pod_label_app_kubernetes_io_name",
+                "__meta_kubernetes_pod_label_app",
+                "__tmp_controller_name",
+                "__meta_kubernetes_pod_name",
+              ]
+              regex        = "^;*([^;]+)(;.*)?$$"
+              target_label = "app"
+            }
+
+            // instance: first non-empty of app.kubernetes.io/instance, instance
+            rule {
+              source_labels = [
+                "__meta_kubernetes_pod_label_app_kubernetes_io_instance",
+                "__meta_kubernetes_pod_label_instance",
+              ]
+              regex        = "^;*([^;]+)(;.*)?$$"
+              target_label = "instance"
+            }
+
+            // component: first non-empty of app.kubernetes.io/component, component
+            rule {
+              source_labels = [
+                "__meta_kubernetes_pod_label_app_kubernetes_io_component",
+                "__meta_kubernetes_pod_label_component",
+              ]
+              regex        = "^;*([^;]+)(;.*)?$$"
+              target_label = "component"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_node_name"]
+              target_label  = "node_name"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_namespace"]
+              target_label  = "namespace"
+            }
+
+            // job = <namespace>/<app>
+            rule {
+              source_labels = ["namespace", "app"]
+              separator     = "/"
+              target_label  = "job"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_name"]
+              target_label  = "pod"
+            }
+
+            rule {
+              source_labels = ["__meta_kubernetes_pod_container_name"]
+              target_label  = "container"
+            }
+          }
+
+          loki.source.kubernetes "pods" {
+            targets    = discovery.relabel.pods.output
+            forward_to = [loki.write.default.receiver]
+          }
+
+          loki.write "default" {
+            endpoint {
+              url = "http://loki-gateway.${prometheus_namespace}.svc.cluster.local/loki/api/v1/push"
+            }
+          }
