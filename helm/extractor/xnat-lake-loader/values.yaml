@@ -26,7 +26,17 @@ contract:
     port: 5432
     name: xnat
   ownerSecret: ''
+  # For RDS, in place of ownerSecret: sign in as this role with an IAM token. Needs serviceAccountName,
+  # whose AWS role may rds-db:connect as it (XNAT's own, say).
+  ownerIamUser: ''
+  serviceAccountName: ''
   readerSecret: ''
+
+# For RDS, in place of DB_USER/DB_PASSWORD: the worker signs in to the state database as this role with an
+# IAM token. The service account's AWS role must allow it.
+dbIamUser: ''
+# RDS CA bundle (key global-bundle.pem) for the IAM logins' verify-full TLS, mounted at /etc/rds.
+rdsCaConfigMap: rds-global-bundle
 
 # The worker's settings (src/xnatlake/config.py lists them): XNAT's database as the contract's reader,
 # the state database, the lake root and object storage, Temporal, and the write-capable Trino.

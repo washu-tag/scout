@@ -60,7 +60,16 @@ spec:
               subPath: {{ . }}
               {{- end }}
               readOnly: true
+            {{- if .Values.dbIamUser }}
+            - name: rds-ca
+              mountPath: /etc/rds
+              readOnly: true
+            {{- end }}
           env:
+            {{- with .Values.dbIamUser }}
+            - name: DB_IAM_USER
+              value: {{ . | quote }}
+            {{- end }}
             {{- /* Quoted: Flux postBuild substitution drops the source quotes, and the env schema is string-only. */ -}}
             {{- range .Values.env }}
             - name: {{ .name }}
@@ -86,6 +95,11 @@ spec:
             claimName: {{ .Values.archive.existingClaim }}
             readOnly: true
           {{- end }}
+        {{- if .Values.dbIamUser }}
+        - name: rds-ca
+          configMap:
+            name: {{ .Values.rdsCaConfigMap }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

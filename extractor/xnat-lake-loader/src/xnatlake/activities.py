@@ -44,7 +44,7 @@ def _heartbeating():
 class Activities:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.state = PostgresState(cfg.state_dsn)
+        self.state = PostgresState(cfg.state_connect_args)
         self.sink = DeltaSink(cfg.lake_root)
 
     @contextmanager

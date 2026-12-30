@@ -1,5 +1,6 @@
 {{- if .Values.contract.install }}
 {{- $db := .Values.contract.database }}
+{{- $iam := .Values.contract.ownerIamUser }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -19,6 +20,9 @@ spec:
         app.kubernetes.io/component: contract
     spec:
       restartPolicy: Never
+      {{- if $iam }}
+      serviceAccountName: {{ required "contract.ownerIamUser needs contract.serviceAccountName" .Values.contract.serviceAccountName }}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -39,21 +43,32 @@ spec:
               value: {{ $db.port | quote }}
             - name: XNAT_DB_NAME
               value: {{ $db.name | quote }}
+            {{- if $iam }}
+            - name: XNAT_DB_IAM_USER
+              value: {{ $iam | quote }}
+            {{- else }}
             - name: XNAT_DB_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "contract.ownerSecret is required" .Values.contract.ownerSecret }}
+                  name: {{ required "contract.ownerSecret or contract.ownerIamUser is required" .Values.contract.ownerSecret }}
                   key: username
             - name: XNAT_DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.contract.ownerSecret }}
                   key: password
+            {{- end }}
             - name: CONTRACT_READER_ROLE
               valueFrom:
                 secretKeyRef:
                   name: {{ required "contract.readerSecret is required" .Values.contract.readerSecret }}
                   key: username
+          {{- if $iam }}
+          volumeMounts:
+            - name: rds-ca
+              mountPath: /etc/rds
+              readOnly: true
+          {{- end }}
       containers:
         - name: check
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -78,4 +93,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.contract.readerSecret }}
                   key: password
+      {{- if $iam }}
+      volumes:
+        - name: rds-ca
+          configMap:
+            name: {{ .Values.rdsCaConfigMap }}
+      {{- end }}
 {{- end }}

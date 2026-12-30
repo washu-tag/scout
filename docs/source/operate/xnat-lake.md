@@ -17,7 +17,8 @@ database before the loader starts, and both belong to whoever deploys XNAT:
 2. **The contract.** Installed by a Job from the loader's chart (`contract.install`), which runs as
    XNAT's database owner on every install and upgrade. It creates or replaces the views, grants them to
    the reader, and then signs in as the reader to check that the contract is readable and XNAT's own
-   tables are not. A failed check fails the Job.
+   tables are not. A failed check fails the Job. On RDS, the owner can sign in with an RDS IAM token
+   instead of a password (the chart's `contract.ownerIamUser`, below).
 
 The loader refuses to run against a contract version other than the one it was built for, so upgrade
 the contract and the loader together.
@@ -108,6 +109,7 @@ Every row in the lake also carries `loaded_at`, the time it was last written.
 | `XNAT_STATEMENT_TIMEOUT` | `300s` | Longest any one query may run on XNAT's database. |
 | `XNAT_AUTH_METHOD`, `XNAT_AUTH_PROVIDER` | empty | The identity provider link (XNAT's auth method and provider ID, for example `openid` and `keycloak`) whose usernames grants are published under. Only accounts linked to it get grants. Left empty, grants are published under XNAT logins. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | port `5432` | The ingest database, for the loader's own records. |
+| `DB_IAM_USER`, `XNAT_DB_IAM_USER` | empty | For RDS: a role to sign in as with an RDS IAM token, made for each connection, in place of the user and password, over verify-full TLS against `PGSSLROOTCERT` (default `/etc/rds/global-bundle.pem`). The pod's AWS role must allow `rds-db:connect` as the role. `DB_IAM_USER` is the state database's; only the contract Job reads `XNAT_DB_IAM_USER`, for the owner. |
 | `LAKE_ROOT` | | Where the tables are written, for example `s3://lake/delta`. Object storage settings come from the standard `AWS_*` variables. |
 | `TRINO_HOST`, `TRINO_PORT`, `TRINO_CATALOG` | port `8080`, catalog `delta` | The write-capable Trino, used to register the tables. Left empty, tables are not registered. |
 | `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`, `TASK_QUEUE` | | Temporal. |

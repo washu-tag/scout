@@ -5,6 +5,7 @@ registered.
 
 import json
 import time
+from collections.abc import Callable
 from typing import Protocol
 
 import psycopg
@@ -58,16 +59,20 @@ class State(Protocol):
 
 
 class PostgresState:
-    def __init__(self, conninfo: str):
-        self.conninfo = conninfo
+    def __init__(self, connect_args: Callable[[], dict]):
+        """connect_args gives psycopg.connect's arguments, once per connection."""
+        self.connect_args = connect_args
+
+    def _connect(self) -> psycopg.Connection:
+        return psycopg.connect(**self.connect_args())
 
     def _run(self, sql: str, params=()):
-        with psycopg.connect(self.conninfo) as con:
+        with self._connect() as con:
             cur = con.execute(sql, params)
             return cur.fetchone() if cur.description else None
 
     def ensure_schema(self) -> None:
-        with psycopg.connect(self.conninfo) as con:
+        with self._connect() as con:
             con.execute(SCHEMA)
 
     def get(self, feed: str) -> str | None:
@@ -117,14 +122,14 @@ class PostgresState:
         )
 
     def registered(self) -> frozenset[str]:
-        with psycopg.connect(self.conninfo) as con:
+        with self._connect() as con:
             return frozenset(
                 r[0]
                 for r in con.execute("SELECT name FROM xnat_lake.registered_tables")
             )
 
     def set_registered(self, names: frozenset[str]) -> None:
-        with psycopg.connect(self.conninfo) as con:
+        with self._connect() as con:
             con.execute(
                 "DELETE FROM xnat_lake.registered_tables WHERE NOT name = ANY(%s)",
                 (sorted(names),),
