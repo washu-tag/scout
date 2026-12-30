@@ -19,6 +19,7 @@ conda = os.environ.get("CONDA_CHANNEL_ALIAS", "").rstrip("/")
 apt = os.environ.get("APT_MIRROR", "").rstrip("/")
 apt_security = os.environ.get("APT_SECURITY_MIRROR", "").rstrip("/")
 pip = os.environ.get("PIP_INDEX_URL", "")
+pip_trusted = os.environ.get("PIP_TRUSTED_HOST", "")
 bundle = "/etc/ssl/certs/ca-certificates.crt"
 
 
@@ -74,6 +75,8 @@ if conda:
     setup.append(f"RUN mkdir -p /etc/conda && printf '{condarc}' > /etc/conda/.condarc")
 if pip:
     setup.append(f"ENV PIP_INDEX_URL={pip}")
+if pip_trusted:
+    setup.append(f"ENV PIP_TRUSTED_HOST={pip_trusted}")
 
 dockerfile = (out / "Dockerfile").read_text().splitlines()
 first = next(i for i, line in enumerate(dockerfile) if line.startswith("FROM "))
