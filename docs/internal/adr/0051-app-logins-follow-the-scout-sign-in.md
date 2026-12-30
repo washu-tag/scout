@@ -88,13 +88,15 @@ Ingress per app host, without the OIDC login, for the clear route only.
 - **The app's ALB group.** Both the app's Ingress and the launchpad's Ingress for that host must be on the same ALB,
   which an **ALB group** does, and only a group with a name can take a second Ingress. Superset keeps its group, which
   Keycloak and the launchpad share, or gets a named one where the site named none. Temporal gets a named group of its
-  own, because the Content-Security-Policy that Scout sets for Temporal applies to all hosts of its ALB.
+  own, because the Content-Security-Policy that Scout sets for Temporal applies to all hosts of its ALB. JupyterHub and
+  Report Viewer each get a named group of their own too.
   - On EKS Auto Mode, the group comes only from `group.name` in the IngressClassParams: EKS Auto Mode ignores the
     annotation `alb.ingress.kubernetes.io/group.name` that Scout's Ingresses set. Where the class `alb` sets no
     `group.name`, the site creates an IngressClass with a `group.name` for each app host, and a setting names that class
     for the app's Ingresses. That change moves the app host once to a new ALB.
-  - On standard EKS, that annotation sets the group where the class `alb` sets none. Temporal's Ingress has no group
-    there before, so the new edge moves Temporal once to a new ALB, and Superset where the site named no group.
+  - On standard EKS, that annotation sets the group where the class `alb` sets none. The Ingresses of Temporal,
+    JupyterHub and Report Viewer have no group there before, so the new edge moves each of them once to a new ALB, and
+    Superset where the site named no group.
 - **Rule order.** The clear route must come before the app's own rules. The launchpad's Ingress for the clear route
   therefore sets a lower `alb.ingress.kubernetes.io/group.order` than the app's Ingress. The EKS Auto Mode documentation
   does not mention this annotation, but a test on EKS Auto Mode showed that the ALB follows the annotation, also for
@@ -121,7 +123,8 @@ Ingress per app host, without the OIDC login, for the clear route only.
   server then ends the Keycloak session with the refresh token of the launchpad session, on-prem and on AWS, so no
   confirmation page of Keycloak can keep the session alive, and expires the ALB cookies on the launchpad's host. Then
   the launchpad ends its own session and goes to the edge's sign-out address: oauth2-proxy's sign-out on-prem,
-  Keycloak's logout page on AWS.
+  Keycloak's logout page on AWS, or the launchpad's own page when the ALB already names another user than the
+  launchpad session.
 - **The clear marker** is an encrypted `HttpOnly` cookie on the launchpad's host. The cookie holds the last user, the
   time of the clear after the last change of user, and the hosts that were cleared for that user. The launchpad server
   writes the marker only after every host of a clear has succeeded, and checks the page's report of a clear after a
@@ -164,9 +167,9 @@ again.
 The launchpad clears only when the launchpad is the way in. On-prem, the Traefik route `open-in-launchpad` already sends
 a bookmark or a link of an app to the launchpad (ADR 0042). On AWS, ADR 0042 leaves this redirect to each site. The
 redirect becomes **required** on AWS for a site that turns clearing on. The edge with the clear routes adds the redirect
-to the Ingresses of Superset and Temporal, the two framed apps that Scout itself routes on AWS. Each redirect rule names
-its host, as ADR 0042 asks for an ALB that several hosts share. An ALB rule takes five condition values, so each app has
-three rules, one for each value of `Sec-Fetch-Site`.
+to the Ingresses of Superset, Temporal, JupyterHub and Report Viewer, the app hosts that Scout itself routes on AWS.
+Each redirect rule names its host, as ADR 0042 asks for an ALB that several hosts share. An ALB rule takes five
+condition values, so each app has three rules, one for each value of `Sec-Fetch-Site`.
 
 ### Background requests after a clear
 
@@ -230,7 +233,7 @@ named in the launchpad setting. On AWS, a Pluggable App also needs its ALB group
 | Case | On-prem | AWS |
 |---|---|---|
 | First install | The clear route and the launchpad are installed together. | The edge is as before this decision until the site switches on, as an existing site does. |
-| Existing site | One upgrade installs the routes for background requests, the launchpad version and the clear route, and turns clearing on. A site can instead keep clearing off in that upgrade and turn clearing on later. | The upgrade installs the launchpad version with clearing off and leaves the edge unchanged. A site switches on in two steps. First the site takes the edge with the clear routes, which adds the clear route and the redirect of Superset and Temporal. An app that moves to a new ALB is interrupted for a short time. Then the site turns clearing on, only after the test on a real ALB has passed. |
+| Existing site | One upgrade installs the routes for background requests, the launchpad version and the clear route, and turns clearing on. A site can instead keep clearing off in that upgrade and turn clearing on later. | The upgrade installs the launchpad version with clearing off and leaves the edge unchanged. A site switches on in two steps. First the site takes the edge with the clear routes, which adds the clear route and the redirect of the apps that Scout itself routes. An app that moves to a new ALB is interrupted for a short time. Then the site turns clearing on, only after the test on a real ALB has passed. |
 | Rollback | A launchpad setting turns clearing off. The launchpad then deletes the clear marker, so the next activation starts with a full clear. For a browser that did not load the launchpad in that time, a second setting gives a time before which every marker counts as missing. The new routes can stay, because they work without clearing. | The same. Then the site returns to the earlier edge, which takes the clear routes and the redirects away and moves back an app that moved. |
 
 When clearing is turned on, each user signs in to each app once more, without a password. The first clear also removes
@@ -250,10 +253,10 @@ every change of user, and whenever the clear marker is lost.
   restart. The test will also run when an app version changes. For Temporal, XNAT and Data Explorer, the test is not
   automatic yet: a person runs the test on a test installation, and a version change of these apps does not start the
   test.
-- On AWS, only the ALB group and the rule order are tested, over HTTP and without a login. HTTPS, the OIDC login on the
-  app's Ingress, the ALB cookies and the redirect need a test on a real ALB, and so does the test with two users in one
-  browser. The three redirect rules that name their host are new: sites have run a redirect of two rules without a
-  host, with each app on an ALB of its own. Clearing stays off on AWS until that test has passed.
+- On AWS, the test with two users in one browser has passed on real ALBs of EKS Auto Mode, with HTTPS, the OIDC login,
+  the ALB cookies and a site's own Ingresses. The three redirect rules that name their host are new and not tested on a
+  real ALB: sites have run a redirect of two rules without a host, with each app on an ALB of its own. Clearing stays
+  off on a site on AWS until the test has passed there.
 - Protected: a person who uses Scout in the normal way (the launchpad, a bookmark or a link), in a current browser that
   another person used before. Not protected, and not covered:
   - a person who inspects or changes the browser, for example with its developer tools or with an app login copied out
