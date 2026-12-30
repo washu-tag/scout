@@ -126,6 +126,10 @@ jupyter_profiles:
 
 # Site-wide env for notebook pods, such as ANTHROPIC_BASE_URL for coding agents.
 jupyter_singleuser_environment: {}
+# The Forgejo Pluggable App's https://git.<domain>. git in notebooks signs in there as
+# the user with git-credential-scout, through Traefik's internal listener. Needs
+# keycloak_forgejo_audience, and the host in traefik_internal_hosts.
+jupyter_forgejo_url: ''
 # Outbound HTTPS from notebook pods goes through Squid, which limits it to the allowlist.
 # Only on when a coding-agent gateway is configured; otherwise air-gapped pods get none.
 jupyter_singleuser_https_proxy: >-

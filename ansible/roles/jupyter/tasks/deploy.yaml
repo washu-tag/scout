@@ -11,6 +11,29 @@
       Use vault encryption. Example: openssl rand -hex 32 | ansible-vault encrypt_string --vault-password-file vault/pwd.sh
     quiet: true
 
+# Forgejo serves git to notebooks only on Traefik's internal listener, so notebook pods
+# pin its host to that listener's Service.
+- name: Look up Traefik's internal listener for notebook git
+  when: jupyter_forgejo_url | length > 0
+  delegate_to: localhost
+  kubernetes.core.k8s_info:
+    kind: Service
+    name: traefik-internal
+    namespace: '{{ traefik_namespace }}'
+    kubeconfig: '{{ local_kubeconfig_yaml }}'
+  register: _jupyter_traefik_internal
+
+- name: Validate Traefik's internal listener for notebook git
+  when: jupyter_forgejo_url | length > 0
+  ansible.builtin.assert:
+    that:
+      - _jupyter_traefik_internal.resources | length > 0
+    fail_msg: >
+      jupyter_forgejo_url is set, but Traefik has no internal listener. Add
+      {{ jupyter_forgejo_url | urlsplit('hostname') }} to traefik_internal_hosts and run
+      make config-traefik first.
+    quiet: true
+
 # JupyterHub's singleuser network policy blocks these ranges unless jupyter_egress_allow_cidr opens one.
 # With the staging guard, notebooks get the staging node's ports from their own rule instead.
 - name: Check whether notebook pods can reach the Squid proxy

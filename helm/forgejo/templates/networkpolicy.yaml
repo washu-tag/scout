@@ -1,0 +1,164 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forgejo-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: forgejo
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.traefikNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: http
+        - protocol: TCP
+          port: git-gate
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api-client
+      ports:
+        - protocol: TCP
+          port: http
+---
+# Forgejo and its git-gate reach Keycloak at its public address, so through Traefik.
+# Repository imports and pull-mirror syncs leave only through importProxy or importCIDRs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forgejo-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: forgejo
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.traefikNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: {{ $np.traefikPort }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.database.namespace is required" $np.database.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $np.database.podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.database.port }}
+    {{- if .Values.packageStorage.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.packageStorage.namespace is required" $np.packageStorage.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $np.packageStorage.podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $np.packageStorage.port }}
+    {{- end }}
+    {{- if .Values.importProxy.url }}
+    {{- if not $np.importProxyCIDRs }}
+    {{- fail "networkPolicy.importProxyCIDRs is required with importProxy.url" }}
+    {{- end }}
+    - to:
+        {{- range $np.importProxyCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          {{- $proxy := urlParse .Values.importProxy.url }}
+          port: {{ if contains ":" $proxy.host }}{{ $proxy.host | splitList ":" | last | int }}{{ else if eq $proxy.scheme "https" }}443{{ else }}80{{ end }}
+    {{- end }}
+    {{- with $np.importCIDRs }}
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+---
+# Every pod in the namespace gets DNS only, unless a policy above or below adds to it.
+# Covering every pod lets a site install Forgejo with own_egress_policy, without the
+# staging guard, which would widen these policies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forgejo-default-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# The API clients hold Forgejo's admin login, so they reach only Forgejo.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forgejo-api-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: api-client
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: forgejo
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: http
+{{- end }}

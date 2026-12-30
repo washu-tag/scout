@@ -36,3 +36,10 @@
         name: scout_common
         tasks_from: storage_classes
       when: inventory_hostname in groups['server']
+
+    - name: Resolve internal hosts on nodes that joined after Traefik was configured
+      ansible.builtin.include_role:
+        name: traefik
+        tasks_from: internal_hosts
+      vars:
+        traefik_internal_wait: false

@@ -243,6 +243,12 @@ singleuser:
       value: present
       effect: NoSchedule
   cmd: null
+{% if jupyter_forgejo_url %}
+  extraPodConfig:
+    hostAliases:
+      - ip: '{{ _jupyter_traefik_internal.resources[0].spec.clusterIP }}'
+        hostnames: ['{{ jupyter_forgejo_url | urlsplit("hostname") }}']
+{% endif %}
 {% if _package_proxy_needs_staging_cert | default(false) | bool %}
   initContainers:
     - name: staging-ca-setup
@@ -339,6 +345,16 @@ singleuser:
 {% set _scout_env = _scout_env | combine({
   'HTTPS_PROXY': jupyter_singleuser_https_proxy,
   'NO_PROXY': jupyter_singleuser_no_proxy,
+}) %}
+{% endif %}
+{% if jupyter_forgejo_url %}
+{% set _git_helper_key = 'credential.' ~ (jupyter_forgejo_url | regex_replace('/+$', '')) ~ '.helper' %}
+{% set _scout_env = _scout_env | combine({
+  'GIT_CONFIG_COUNT': '2',
+  'GIT_CONFIG_KEY_0': _git_helper_key,
+  'GIT_CONFIG_VALUE_0': '',
+  'GIT_CONFIG_KEY_1': _git_helper_key,
+  'GIT_CONFIG_VALUE_1': 'scout',
 }) %}
 {% endif %}
 {% if jupyter_extension_manager_mode != 'enabled' %}
@@ -669,6 +685,18 @@ singleuser:
                 kubernetes.io/metadata.name: '{{ trino_namespace }}'
         ports:
           - port: {{ trino_https_port }}
+{% if jupyter_forgejo_url %}
+      # git to Forgejo through Traefik's internal listener
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: '{{ traefik_namespace }}'
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: traefik
+        ports:
+          - port: {{ traefik_internal_port }}
+{% endif %}
 {% if jupyter_egress_allow_cidr | default('') | length > 0
       and not (staging_guard_enabled | bool and jupyter_egress_allow_cidr | cidr_covered(staging_guard_cidrs)) %}
       # Allow access to additional private network CIDR (e.g. staging node / package proxy)

@@ -460,7 +460,8 @@
           "roles",
           "basic",
           "email",
-          "trino-audience"
+          "trino-audience"{{- if eq (.Values.forgejoAudience | toString) "true" }},
+          "forgejo-audience"{{- end }}
         ],
         "optionalClientScopes": [
           "address",
@@ -1179,9 +1180,11 @@
     {{- /* A person may not take a service account's name or a view owner's
         (ADR 0046): Trino's identity is the username, so a collision is an
         impersonation. Keycloak creates service-account users without this
-        validation. */}}
+        validation. Forgejo trusts a username header, so its admin's name is
+        reserved too. */}}
     {{- $reserved := list }}
     {{- range splitList "," (.Values.reservedUsernames | default "") }}{{- if trim . }}{{- $reserved = append $reserved (trim . | regexQuoteMeta) }}{{- end }}{{- end }}
+    {{- if eq (toString .Values.forgejoAudience) "true" }}{{- $reserved = append $reserved "forgejo-admin" }}{{- end }}
     {{- $usernamePattern := "(?i)^(?!service-account-)" }}
     {{- if $reserved }}{{- $usernamePattern = printf "%s(?!(?:%s)$)" $usernamePattern (join "|" $reserved) }}{{- end }}
     "userProfile": {
@@ -1605,6 +1608,68 @@
           }
         ]
       },
+      {{- if eq (.Values.forgejoAudience | toString) "true" }}
+      {{- /* Adds aud=forgejo to JupyterHub access tokens, so a notebook's git
+          credential helper can present the user's token to Forgejo's git gate.
+          scout_groups lets the gate require the groups that grant forgejo-user.
+          Group membership isn't filtered by client scope, so this needs no
+          scope mappings, which keycloak-config-cli would manage realm-wide.
+          nickname is the Forgejo username, which both Forgejo's sign-in (its
+          client links this scope) and the git gate read. */}}
+      {
+        "name": "forgejo-audience",
+        "description": "Adds aud=forgejo and the Forgejo username to tokens for Forgejo",
+        "protocol": "openid-connect",
+        "attributes": {
+          "include.in.token.scope": "false",
+          "display.on.consent.screen": "false"
+        },
+        "protocolMappers": [
+          {
+            "name": "forgejo-audience-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "consentRequired": false,
+            "config": {
+              "included.custom.audience": "forgejo",
+              "id.token.claim": "false",
+              "access.token.claim": "true",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          },
+          {
+            "name": "forgejo-groups-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-group-membership-mapper",
+            "consentRequired": false,
+            "config": {
+              "claim.name": "scout_groups",
+              "full.path": "true",
+              "id.token.claim": "false",
+              "access.token.claim": "true",
+              "userinfo.token.claim": "false",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          },
+          {
+            "name": "forgejo-username-mapper",
+            "protocol": "openid-connect",
+            "protocolMapper": "scout-forgejo-username-mapper",
+            "consentRequired": false,
+            "config": {
+              "claim.name": "nickname",
+              "id.token.claim": "true",
+              "access.token.claim": "true",
+              "userinfo.token.claim": "true",
+              "introspection.token.claim": "true",
+              "lightweight.claim": "false"
+            }
+          }
+        ]
+      },
+      {{- end }}
       {{- /* What a fragment's sendNotifications becomes (ADR 0043). The fragment
           reconciler links it to the app's client as optional, so only a token
           that asks for it (the app's client-credentials token, not its users'

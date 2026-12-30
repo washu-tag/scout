@@ -47,6 +47,9 @@
         - description: Squid LLM port on staging
           url: '{{ squid_llm_proxy_url }}'
           used: "{{ squid_proxy_url | length > 0 and hostvars[groups['staging'][0]].squid_llm_domains | default([]) | length > 0 }}"
+        - description: Squid Forgejo import port on staging
+          url: '{{ squid_forgejo_proxy_url }}'
+          used: "{{ squid_proxy_url | length > 0 and hostvars[groups['staging'][0]].squid_forgejo_domains | default([]) | length > 0 }}"
       loop_control:
         label: '{{ item.description }}'
 
