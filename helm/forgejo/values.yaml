@@ -54,8 +54,12 @@ gitGate:
   # live, so signing out of Scout cuts git off.
   sessionCheck: true
 
-# Keeps container images and other packages in an S3/MinIO bucket instead of on
-# Forgejo's volume. Changing it needs a restart of the Forgejo pod.
+# Keeps everything but the git repos in an S3/MinIO bucket instead of on Forgejo's
+# volume: images and other packages, LFS objects, attachments, build logs and
+# artifacts, and archives, each under its own prefix. Changing it needs a restart of
+# the Forgejo pod. A site with files already on the volume must copy them with
+# `forgejo migrate-storage` before turning this on; afterwards old build logs fail
+# to load.
 packageStorage:
   enabled: false
   endpoint: ''
