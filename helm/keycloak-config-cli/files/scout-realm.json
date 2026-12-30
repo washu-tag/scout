@@ -1279,6 +1279,27 @@
           "group": "scout",
           "multivalued": false
         },
+        {{- if eq (toString .Values.forgejoAudience) "true" }}
+        {{- /* Saved by ForgejoUsernameMapper on first sign-in. An admin sets it for
+            a user whose name is taken or not valid in Forgejo. */}}
+        {
+          "name": "forgejo_username",
+          "displayName": "Forgejo username",
+          "permissions": {
+            "view": ["admin"],
+            "edit": ["admin"]
+          },
+          "group": "scout",
+          "multivalued": false,
+          "validations": {
+            "length": {"max": 40},
+            "pattern": {
+              "pattern": "^[0-9A-Za-z](?:[0-9A-Za-z]|[-._](?=[0-9A-Za-z]))*$",
+              "error-message": "Use letters, digits, and single . - or _ between them, as Forgejo does."
+            }
+          }
+        },
+        {{- end }}
         {{- /* AuthZ scoping attributes consumed by the Trino OPA policy. They
             reach OPA via the user-attribute bundle the OpaUserBundlePublisher
             SPI publishes to MinIO (ADR 0021), not a per-query admin-API call.
@@ -1659,6 +1680,8 @@
             "protocolMapper": "scout-forgejo-username-mapper",
             "consentRequired": false,
             "config": {
+              "forgejo.clients": "forgejo,jupyterhub",
+              "forgejo.reserved": "forgejo-admin",
               "claim.name": "nickname",
               "id.token.claim": "true",
               "access.token.claim": "true",

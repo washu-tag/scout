@@ -10,13 +10,24 @@ tokens=$(mktemp -d)
 
 call() { curl -sf -u "$ADMIN_USER:$ADMIN_PASSWORD" -H 'Content-Type: application/json' "$@"; }
 
+# 0: the user has the token, 1: they don't, 2: Forgejo couldn't be asked.
+has_token() {
+  token_page=1
+  while list=$(call "$api/users/$1/tokens?limit=50&page=$token_page"); do
+    case $list in
+      *"\"name\":\"$name\""*) return 0 ;;
+      "[]" | "") return 1 ;;
+    esac
+    token_page=$((token_page + 1))
+  done
+  return 2
+}
+
 provision() {
   user=$1
-  if [ -s "$tokens/$user" ] && list=$(call "$api/users/$user/tokens?limit=50"); then
-    case $list in
-      *"\"name\":\"$name\""*) ;;
-      *) rm -f "$tokens/$user" ;;
-    esac
+  if [ -s "$tokens/$user" ]; then
+    has_token "$user"
+    [ $? -ne 1 ] || rm -f "$tokens/$user"
   fi
   if [ ! -s "$tokens/$user" ]; then
     call -X DELETE "$api/users/$user/tokens/$name" >/dev/null 2>&1

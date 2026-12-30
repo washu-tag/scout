@@ -3,7 +3,7 @@
 # send internal hosts to the internal listener. With traefik_internal_wait false (when
 # nodes join before Traefik is configured), nothing is written until the Service exists.
 - name: Resolve internal hosts to Traefik's internal listener on every node
-  when: inventory_hostname == (groups.get('server') or [none])[0]
+  run_once: true
   block:
     - name: Look up Traefik's internal Service
       kubernetes.core.k8s_info:
@@ -11,6 +11,7 @@
         name: traefik-internal
         namespace: '{{ traefik_namespace }}'
       register: traefik_internal_service
+      delegate_to: "{{ groups['server'][0] }}"
       until: not traefik_internal_wait | default(true) or traefik_internal_service.resources | length > 0
       retries: 30
       delay: 10
