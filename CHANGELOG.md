@@ -1,5 +1,25 @@
 # Changelog
 
+## [6.3.0](https://github.com/washu-tag/scout/compare/v6.2.0...v6.3.0) (2026-12-30)
+
+
+### Features
+
+* **charts:** extra volumes for report-viewer and the Open WebUI bootstrap Job ([#1258](https://github.com/washu-tag/scout/issues/1258)) ([8ec826e](https://github.com/washu-tag/scout/commit/8ec826ed0f2f1bc997f99a71572149fdf56e4324))
+* **deploy:** ship JupyterHub, the report viewer and monitoring in the GitOps package ([#1246](https://github.com/washu-tag/scout/issues/1246)) ([59aafeb](https://github.com/washu-tag/scout/commit/59aafeb0147d5e77fc98d15973ee80816919369d))
+* **valkey:** Valkey endpoint vars ([#1254](https://github.com/washu-tag/scout/issues/1254)) ([0db6012](https://github.com/washu-tag/scout/commit/0db601276a35715c243a2ca7c767d920e52b8371))
+
+
+### Bug Fixes
+
+* **ansible:** pass the Helm timeout as `timeout` so kubernetes.core 7.0.0 installs work ([#1179](https://github.com/washu-tag/scout/issues/1179)) ([5a41a97](https://github.com/washu-tag/scout/commit/5a41a9730b5457b93666042ef60fba181821b542))
+* **aws:** let the launchpad frame the Temporal UI ([#1242](https://github.com/washu-tag/scout/issues/1242)) ([138a7b2](https://github.com/washu-tag/scout/commit/138a7b299828e905d14333d724ed137c61671093))
+* **deps:** clear the hl7-transformer and hl7-listener scan findings ([#1286](https://github.com/washu-tag/scout/issues/1286)) ([f426087](https://github.com/washu-tag/scout/commit/f4260879eaef9376b9405759b72b5255054aee0f))
+* **hive-metastore:** accept CVE-2026-12860 in Hadoop's bundled bcprov ([#1275](https://github.com/washu-tag/scout/issues/1275)) ([ff36237](https://github.com/washu-tag/scout/commit/ff362373c3515aa5009fba04d18747f85e6a07df))
+* **hive-metastore:** accept CVE-2026-12860 in Hadoop's bundled bcprov until a new apache/hive tag ([ff36237](https://github.com/washu-tag/scout/commit/ff362373c3515aa5009fba04d18747f85e6a07df))
+* **hive-metastore:** accept CVE-2026-59282 and CVE-2026-93452 in apache/hive's bundled jars ([#1285](https://github.com/washu-tag/scout/issues/1285)) ([efac5f0](https://github.com/washu-tag/scout/commit/efac5f06e434853b0b8ca3a47e47010a7d075bd3))
+* **superset:** serve Superset's own nonce CSP instead of the global policy ([#1252](https://github.com/washu-tag/scout/issues/1252)) ([05b9bbc](https://github.com/washu-tag/scout/commit/05b9bbcb29af589485690be6c03d0cb70c4f6214))
+
 ## [6.2.0](https://github.com/washu-tag/scout/compare/v6.1.0...v6.2.0) (2026-12-23)
 
 
