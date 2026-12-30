@@ -50,6 +50,13 @@ Requirements:
   which Forgejo's sign-in and the git gate both use. A GitHub login is unchanged.
   The Forgejo client links that mapper's scope, so the fragment reconciler turns
   on token exchange for it; an exchanged token is still addressed only to Forgejo.
+  Forgejo takes the name as the account, so the mapper issues it only to the
+  Forgejo and JupyterHub clients and runs after Keycloak's own mappers, which
+  leaves any other client's token, even one that links the scope, with no
+  `nickname`. Different Scout usernames can map to one name, so the first user
+  to get a name keeps it in a `forgejo_username` attribute, which also holds it
+  if their email changes. A user whose name is taken, reserved or not valid in
+  Forgejo can't use Forgejo until an admin sets that attribute.
 - **Only the web UI from outside.** Everything on the public listener is behind
   oauth2-proxy. git, the registry, the runner API and package uploads are served
   only on Traefik's internal listener, which the load balancer doesn't publish. No

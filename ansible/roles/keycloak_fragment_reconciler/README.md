@@ -51,7 +51,9 @@ the offered scopes, and the base realm's scopes a capability brings
 (`launchpad-notifications`, and `trino-audience` for an app principal).
 `keycloak_fragment_reconciler_offered_client_scopes` is the offer of scopes: `trino-audience`,
 plus `xnat-audience` and `legacy-xnat` when `enable_xnat` is true, and `forgejo-audience`
-when `keycloak_forgejo_audience` is true. `keycloak_fragment_reconciler_offered_app_views`
+when `keycloak_forgejo_audience` is true. An app that links `forgejo-audience` gets no
+Forgejo username in its tokens, because the scope's mapper issues it only to the Forgejo and
+JupyterHub clients (ADR 0051). `keycloak_fragment_reconciler_offered_app_views`
 is the offer of app views to every app principal, `ALL` by default; a grant holds
 only while its document is valid, so withdrawing a view clears it from every app principal
 that names it. It holds no standing Secret permission:
