@@ -72,7 +72,7 @@ spec:
   entryPoints: [websecure, {{ .Values.ingress.internalEntryPoint }}]
   routes:
     - kind: Rule
-      match: Host(`{{ $host }}`) && (PathRegexp(`^/api/v1/repos/[^/]+/[^/]+/push_mirrors`) || PathRegexp(`^/+metrics(/|$)`))
+      match: Host(`{{ $host }}`) && (PathRegexp(`^/+api/+v1/+repos/+[^/]+/+[^/]+/+push_mirrors`) || PathRegexp(`^/+metrics(/|$)`))
       priority: 2000
       middlewares:
         - name: forgejo-deny

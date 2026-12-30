@@ -13,6 +13,10 @@ data:
     {{- end }}
   render.py: {{ .Files.Get "files/repo2docker/render.py" | quote }}
   repo2docker.Dockerfile: {{ .Files.Get "files/repo2docker/Dockerfile" | quote }}
+  check.py: {{ .Files.Get "files/checks/check.py" | quote }}
+  checks.Dockerfile: {{ .Files.Get "files/checks/Dockerfile" | quote }}
+  checks.Dockerfile.dockerignore: {{ .Files.Get "files/checks/Dockerfile.dockerignore" | quote }}
+  checks.base.awk: {{ .Files.Get "files/checks/base.awk" | quote }}
   {{- with .Values.caCert }}
   ca.crt: |
     {{- . | nindent 4 }}

@@ -71,6 +71,7 @@ spec:
         - { name: ca, mountPath: /etc/forgejo-runner/ca, readOnly: true }
         {{- end }}
         - { name: repo2docker, mountPath: /opt/scout-build/repo2docker, readOnly: true }
+        - { name: checks, mountPath: /opt/scout-build/checks, readOnly: true }
   volumes:
     - { name: tools, emptyDir: {} }
     - { name: data, emptyDir: {} }
@@ -87,6 +88,14 @@ spec:
           {{- if .Values.caCert }}
           - { key: ca.crt, path: ca.crt }
           {{- end }}
+    - name: checks
+      configMap:
+        name: forgejo-runner
+        items:
+          - { key: check.py, path: check.py }
+          - { key: checks.Dockerfile, path: Dockerfile }
+          - { key: checks.Dockerfile.dockerignore, path: Dockerfile.dockerignore }
+          - { key: checks.base.awk, path: base.awk }
     {{- if .Values.caCert }}
     - name: ca
       configMap:
