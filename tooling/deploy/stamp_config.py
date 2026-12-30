@@ -14,8 +14,9 @@ Rewrites (operate on ``--deploy-dir`` in place; that dir must be a COPY):
     OCIRepository selects the haul digest and copies the original Helm layer.
     Sources retain the existing HelmRepository ownership boundary, including the
     shared Hive source used by its write and readonly overlays.
-  * Scout image ``values.image`` (``repository: ghcr.io/washu-tag/<image>`` +
-    sibling ``tag:``) -> the image's haul tag@digest.
+  * Scout image ``values.image`` (``repository: ghcr.io/washu-tag/<image>``, or
+    ``name:`` as the jupyterhub chart spells it, + sibling ``tag:``) -> the image's
+    haul tag@digest.
   * Inline Scout image literals ``image: ghcr.io/washu-tag/<image>:<tag>`` -> the
     image's haul tag@digest. Covers the keycloak CR image AND the hl7-transformer
     init-container image (both move in lockstep).
@@ -152,6 +153,22 @@ def _scalar(node):
     return node.value if isinstance(node, yaml.ScalarNode) else None
 
 
+def _values_image_repo(kv: dict):
+    """The Scout image repository of a ``values.image`` mapping, else None: the
+    ``repository:`` value, or ``name:`` (jupyterhub's ``singleuser.image``) when a
+    ``tag:`` sibling marks the mapping as an image. Chart refs are excluded."""
+    for key in ("repository", "name"):
+        repo = _scalar(kv.get(key))
+        if (
+            repo
+            and repo.startswith(WASHU)
+            and not repo.startswith(CHARTS_PREFIX)
+            and (key == "repository" or "tag" in kv)
+        ):
+            return repo
+    return None
+
+
 def _find_patches(text: str, images: dict, config_hash: str, rel: str):
     """Parse ``text``; return [(line0, new_line, Stamp)] for every placeholder.
 
@@ -186,14 +203,9 @@ def _find_patches(text: str, images: dict, config_hash: str, rel: str):
     def visit(node):
         if isinstance(node, yaml.MappingNode):
             kv = {k.value: v for k, v in node.value if isinstance(k, yaml.ScalarNode)}
-            # values.image: {repository: ghcr.io/washu-tag/<image>, tag: ...}
-            repo = _scalar(kv.get("repository"))
-            if (
-                repo
-                and repo.startswith(WASHU)
-                and not repo.startswith(CHARTS_PREFIX)
-                and "tag" in kv
-            ):
+            # values.image: {repository|name: ghcr.io/washu-tag/<image>, tag: ...}
+            repo = _values_image_repo(kv)
+            if repo and "tag" in kv:
                 name = repo[len(WASHU) :]
                 if name not in images:
                     raise StampError(
@@ -283,13 +295,30 @@ def _pin_charts(root: Path, charts: dict) -> list:
     """Pin native chart sources beside each existing shared HelmRepository owner.
 
     Keeping sources out of reused HR bases avoids duplicate Kustomize resources
-    (Hive renders its common base for both write and readonly releases).
+    (Hive renders its common base for both write and readonly releases). A component's
+    release whose owner is outside the component (a base foundation) gets its source in
+    its own file instead, so a site without the component never fetches the chart.
     """
     documents = {
         path: list(yaml.safe_load_all(path.read_text()))
         for path in sorted(root.rglob("*"))
         if path.is_file() and path.suffix in (".yaml", ".yml")
     }
+    component_paths = [
+        (root / doc["spec"]["path"]).resolve()
+        for path, docs in documents.items()
+        if path.is_relative_to(root / "components")
+        for doc in docs
+        if isinstance(doc, dict)
+        and doc.get("kind") == "Kustomization"
+        and "path" in doc.get("spec", {})
+    ]
+
+    def component_of(path: Path):
+        return next(
+            (c for c in component_paths if path.resolve().is_relative_to(c)), None
+        )
+
     owners = {}
     for path, docs in documents.items():
         for doc in docs:
@@ -333,6 +362,8 @@ def _pin_charts(root: Path, charts: dict) -> list:
                 raise StampError(
                     f"{path}: no owner for Scout chart source in {namespace}"
                 )
+            if component_of(path) and not component_of(owner):
+                owner = path
             name = "scout-chart-" + chart
             spec.pop("chart")
             spec["chartRef"] = dict(
@@ -436,12 +467,7 @@ def verify_clean(deploy_dir) -> list:
                             rel, kv["version"].start_mark.line + 1
                         )
                     )
-                repo = _scalar(kv.get("repository"))
-                if (
-                    repo
-                    and repo.startswith(WASHU)
-                    and not repo.startswith(CHARTS_PREFIX)
-                ):
+                if _values_image_repo(kv):
                     tag = _scalar(kv.get("tag")) or ""
                     if not re.fullmatch(r"[\w][\w.-]{0,127}@sha256:[0-9a-f]{64}", tag):
                         problems.append(

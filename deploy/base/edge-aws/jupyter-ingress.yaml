@@ -1,0 +1,49 @@
+# Public ALB for JupyterHub, ALB-native OIDC like superset-alb (the oauth2-proxy client,
+# creds in alb-oidc-keycloak). Hub host only: user servers are path-based on aws (see
+# base/jupyter/edge.yaml), so jupyter.${server_hostname} must be in the site's
+# keycloak_alb_oidc_hosts for the idpresponse callback and the logout return.
+# Own ALB (no group.name), and not a dependsOn of edge-aws: proxy-public exists only after
+# the release's prePuller hook, and on standard EKS a group with a missing backend
+# Service builds no ALB for any member (keycloak's included).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jupyter-alb
+  labels:
+    # A framed Scout service: an overlay can add the edge's deep-link redirect here.
+    launchpad.scout.xnat.org/deep-link: 'true'
+  namespace: '${scout_analytics_namespace}'
+  annotations:
+    alb.ingress.kubernetes.io/target-type: ip
+    # CHP's own health endpoint, as the chart's probes use: / redirects, and /hub/health
+    # proxies to the hub, so it would flip on every hub restart.
+    alb.ingress.kubernetes.io/healthcheck-path: /_chp_healthz
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+    alb.ingress.kubernetes.io/certificate-arn: ${acm_cert_arn}
+    alb.ingress.kubernetes.io/auth-type: oidc
+    alb.ingress.kubernetes.io/auth-on-unauthenticated-request: authenticate
+    alb.ingress.kubernetes.io/auth-scope: 'openid email profile'
+    # 8h SSO lifetime, as superset-alb.
+    alb.ingress.kubernetes.io/auth-session-timeout: '28800'
+    alb.ingress.kubernetes.io/auth-idp-oidc: |
+      {
+        "Issuer": "${keycloak_realm_url}",
+        "AuthorizationEndpoint": "${keycloak_realm_url}/protocol/openid-connect/auth",
+        "TokenEndpoint": "${keycloak_realm_url}/protocol/openid-connect/token",
+        "UserInfoEndpoint": "${keycloak_realm_url}/protocol/openid-connect/userinfo",
+        "SecretName": "alb-oidc-keycloak"
+      }
+spec:
+  ingressClassName: alb
+  rules:
+    - host: 'jupyter.${server_hostname}'
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: proxy-public
+                port:
+                  number: 80

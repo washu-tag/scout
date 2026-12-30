@@ -248,6 +248,7 @@ def package_config(deploy: Path, destination: Path):
         for name in (
             "base",
             "bootstrap",
+            "components",
             "flux",
             "modes",
             "required-vars.txt",
