@@ -87,6 +87,15 @@ networkPolicy:
   # Where imports may connect directly on 443, for a site without importProxy. Empty
   # blocks direct imports.
   importCIDRs: []
+  prometheus:
+    namespace: scout-monitoring
+    podLabels:
+      app.kubernetes.io/name: prometheus
+      app.kubernetes.io/component: server
+
+# A Grafana dashboard for Forgejo and its runners, found by Scout's Grafana sidecar.
+dashboard:
+  enabled: true
 
 # Runs the jobs below, which call the Forgejo API as its admin.
 apiClientImage: curlimages/curl:8.23.0
@@ -127,6 +136,11 @@ upstream:
     - name: scout-templates
       configMap:
         name: forgejo-scout-templates
+    - name: metrics-proxy-config
+      configMap:
+        name: forgejo-metrics-proxy
+    - name: metrics-proxy-tmp
+      emptyDir: { sizeLimit: 16Mi }
   extraContainerVolumeMounts:
     - name: scout-templates
       mountPath: /data/gitea/templates/custom/header.tmpl
@@ -170,12 +184,44 @@ upstream:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
         capabilities: { drop: [ALL] }
+    # Prometheus scrapes this, not Forgejo's web port: it passes only GET /metrics and
+    # drops every request header, so nothing reaching it can sign in to Forgejo.
+    - name: metrics-proxy
+      image: nginxinc/nginx-unprivileged:1.30.6-alpine-slim
+      command: [nginx, -c, /etc/nginx/metrics-proxy/nginx.conf, -g, 'daemon off;']
+      ports:
+        - name: metrics
+          containerPort: 9101
+      volumeMounts:
+        - name: metrics-proxy-config
+          mountPath: /etc/nginx/metrics-proxy
+          readOnly: true
+        - name: metrics-proxy-tmp
+          mountPath: /tmp
+      resources:
+        requests: { cpu: 5m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
   persistence:
     size: 20Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
   gitea:
+    # Read through the metrics-proxy container. Traefik refuses /metrics on every
+    # listener (templates/ingress.yaml). With metrics off, also drop the prometheus.io
+    # podAnnotations below, or Prometheus keeps a target that is always down; the
+    # metrics-proxy container and its two volumes can then go too.
+    metrics:
+      enabled: true
+    podAnnotations:
+      prometheus.io/scrape: 'true'
+      prometheus.io/port: '9101'
+      prometheus.io/path: /metrics
     # app.ini. A site overrides single keys here; the host and database come from
     # `domain` and `database` above.
     config:

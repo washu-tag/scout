@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgejo-metrics-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+data:
+  nginx.conf: |-
+{{ .Files.Get "files/metrics-proxy.conf" | indent 4 }}

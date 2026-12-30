@@ -1,0 +1,13 @@
+{{- if .Values.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgejo-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "forgejo.labels" . | nindent 4 }}
+    grafana_dashboard: '1'
+data:
+  forgejo.json: |-
+{{ .Files.Get "files/dashboard.json" | indent 4 }}
+{{- end }}
