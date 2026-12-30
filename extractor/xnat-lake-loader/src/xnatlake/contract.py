@@ -4,7 +4,8 @@
     python -m xnatlake.contract check     as the reader: the contract is readable and XNAT's tables are not
 
 Connection settings come from XNAT_DB_HOST, XNAT_DB_PORT, XNAT_DB_NAME, XNAT_DB_USER and
-XNAT_DB_PASSWORD. The reader role (CONTRACT_READER_ROLE, default scout_reader) must already exist.
+XNAT_DB_PASSWORD, or XNAT_DB_IAM_USER in place of the last two for an RDS IAM login
+(config.pg_connect_args). The reader role (CONTRACT_READER_ROLE, default scout_reader) must already exist.
 """
 
 import os
@@ -17,7 +18,7 @@ from importlib import resources
 import psycopg
 from psycopg import sql
 
-from .config import _pg_uri
+from .config import pg_connect_args
 from .sources.xnat_contract import CONTRACT_VERSION
 
 
@@ -65,7 +66,7 @@ def check(con: psycopg.Connection) -> None:
 
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else ""
-    with psycopg.connect(_pg_uri("XNAT_DB")) as con:
+    with psycopg.connect(**pg_connect_args("XNAT_DB")) as con:
         if command == "install":
             install(con, os.environ.get("CONTRACT_READER_ROLE", "scout_reader"))
         elif command == "check":

@@ -59,7 +59,7 @@ def sync(mode: str, trino_up: bool = True) -> list[dict]:
     _runs += 1
     cfg = Config()
     sink = DeltaSink(cfg.lake_root)
-    state = PostgresState(cfg.state_dsn)
+    state = PostgresState(cfg.state_connect_args)
     state.ensure_schema()
     holder, started = f"integration-{_runs}-{mode}", datetime.now(timezone.utc)
     assert state.acquire(holder, 600)

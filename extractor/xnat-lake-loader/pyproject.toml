@@ -8,6 +8,7 @@ version = "0.0.dev0"
 description = "Copies XNAT 1.x's catalog, DICOM headers and read grants into Scout's lake"
 requires-python = ">=3.12"
 dependencies = [
+  "botocore",
   "deltalake>=1.7,<2",
   "duckdb>=1.3,<2",
   "psycopg[binary]>=3.2,<4",
