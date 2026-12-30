@@ -156,6 +156,11 @@ update_file "data-explorer/pyproject.toml" \
     "\\1$PYTHON_VERSION\\2" \
     "pyproject.toml version"
 
+update_file "extractor/xnat-lake-loader/pyproject.toml" \
+    '^(version = ")[^"]+(")'  \
+    "\\1$PYTHON_VERSION\\2" \
+    "pyproject.toml version"
+
 update_file "examples/xnat-explore-poc/pyproject.toml" \
     '^(version = ")[^"]+(")'  \
     "\\1$PYTHON_VERSION\\2" \
@@ -177,6 +182,9 @@ echo "$DOCKER_TAG" > "data-explorer/VERSION"
 echo "  - VERSION file: data-explorer/VERSION"
 echo "$DOCKER_TAG" > "hive-metastore/VERSION"
 echo "  - VERSION file: hive-metastore/VERSION"
+
+echo "$DOCKER_TAG" > "extractor/xnat-lake-loader/VERSION"
+echo "  - VERSION file: extractor/xnat-lake-loader/VERSION"
 
 echo "$DOCKER_TAG" > "examples/xnat-explore-poc/VERSION"
 echo "  - VERSION file: examples/xnat-explore-poc/VERSION"

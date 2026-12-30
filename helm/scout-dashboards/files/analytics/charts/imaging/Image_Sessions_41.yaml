@@ -1,0 +1,25 @@
+slice_name: Image Sessions
+description: XNAT image sessions (stored copies of studies) in the projects you may read.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  datasource: 7__table
+  viz_type: big_number_total
+  slice_id: 41
+  metric: count
+  adhoc_filters: []
+  subheader: Image sessions
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  y_axis_format: ',d'
+  time_format: smart_date
+  extra_form_data: {}
+  dashboards:
+    - 3
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: 5d5a841b-ecc9-4b88-a372-48500aa06369
+version: 1.0.0
+dataset_uuid: 75e5e032-8aae-47e4-8b1b-1b343374792b

@@ -14,6 +14,7 @@ data:
     catalogs:
       delta: |
         connector.name=delta_lake
+        delta.register-table-procedure.enabled=true
         hive.metastore.uri=${hive_metastore_endpoint}
         fs.native-s3.enabled=true
         s3.region=${s3_region}
@@ -38,6 +39,7 @@ data:
     catalogs:
       delta: |
         connector.name=delta_lake
+        delta.register-table-procedure.enabled=true
         hive.metastore.uri=${hive_metastore_endpoint}
         fs.native-s3.enabled=true
         s3.region=${s3_region}

@@ -20,10 +20,12 @@ resources:
 
 # Rendered into the OPA policy ConfigMap; policy-hash annotation rolls the
 # Deployment on any change. Each empty entry falls back to the chart-owned file:
-# files/main.rego (authoritative Trino policy, ADR 0020), files/authz.rego (OPA
+# files/main.rego (authoritative Trino policy, ADR 0020), files/scopes.rego (Trino
+# row filters for the research and access schemas), files/authz.rego (OPA
 # API allow-list), files/scout.rego (Report Viewer cache fingerprint).
 policy:
   rego: ''
+  scopes: ''
   authz: ''
   scout: ''
 data:

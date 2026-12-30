@@ -12,8 +12,9 @@ Invoked twice by the import Job:
      can heal it.
   2. `python import.py <dir>` (no flag) runs AFTER the CLI. Sweeps
      databases / datasets / charts / dashboards and force-overwrites
-     params, position_json, json_metadata, etc. on existing rows, then
-     deletes the assets Scout no longer ships (RETIRED_*).
+     params, position_json, json_metadata, etc. on existing rows, creates
+     a database no dashboard uses (the CLI skips those), then deletes the
+     assets Scout no longer ships (RETIRED_*).
 
 For dashboards we also remap chartId references in position_json and
 json_metadata. YAML files capture chartId values from whatever DB the
@@ -72,6 +73,13 @@ RETIRED_DATASETS = (
     "73d00dd5-6736-4188-b406-7970f8d77db8",  # patient_cohort_events
     "c2b3af3d-7e2e-445b-86ff-bf0242dd552e",  # reports_dx_epic_view
 )
+
+# Database file -> the env var listing the schemas (comma-separated) of that
+# database to grant the Gamma role.
+GAMMA_SCHEMA_ACCESS = {
+    "Scout_Data_Lake.yaml": "GAMMA_SCHEMA_ACCESS_SCHEMA",
+    "Scout_Research_Lake.yaml": "RESEARCH_GAMMA_SCHEMA_ACCESS_SCHEMAS",
+}
 
 # `--databases-only` runs Pass 0 and exits. Used pre-CLI to heal a stale
 # `sqlalchemy_uri` before `superset import-dashboards` opens a Trino
@@ -133,7 +141,7 @@ def grant_schema_access(
     return True
 
 
-def update_database(path: str) -> bool:
+def update_database(path: str, create: bool = False) -> bool:
     """Sync a Database row's connection fields from the YAML by UUID.
 
     Delegates to Superset's `import_database` with `overwrite=True`,
@@ -142,13 +150,14 @@ def update_database(path: str) -> bool:
     PREVENT_UNSAFE_DB_CONNECTIONS check). `ignore_permissions=True` is
     needed because the import Job has no Flask request context.
 
-    Returns False when no row exists yet. On a clean install the
-    upstream CLI creates the row from the YAML.
+    Returns False when no row exists yet and `create` is false. The
+    upstream CLI creates the row from the YAML, but only for a database
+    that a dashboard's datasets use; `create` adds any other.
     """
     with open(path) as f:
         data = yaml.safe_load(f)
     existing = db.session.query(Database).filter_by(uuid=data["uuid"]).first()
-    if existing is None:
+    if existing is None and not create:
         return False
     # The helper does `config.pop("allow_csv_upload")` unconditionally
     # (back-compat for pre-PR-16756 export YAMLs). Our chart uses the
@@ -367,10 +376,11 @@ def dataset_in_use(ds: SqlaTable) -> bool:
 
 # Pass 0: databases. Force-overwrite the SQLAlchemy URI + connection
 # flags on existing Database rows so a Helm values change (port, scheme,
-# user) propagates.
+# user) propagates. Post-CLI, also create a database the CLI left out
+# because no dashboard uses it.
 updated_databases = skipped_databases = 0
 for path in sorted(glob.glob(f"{ANALYTICS}/databases/*.yaml")):
-    if update_database(path):
+    if update_database(path, create=not DATABASES_ONLY):
         updated_databases += 1
     else:
         skipped_databases += 1
@@ -385,23 +395,23 @@ if DATABASES_ONLY:
     )
     sys.exit(0)
 
-# Gamma schema-access backfill (#687). Runs post-CLI so the Database row is
-# guaranteed to exist (either pre-existing or just created by import-dashboards).
-GAMMA_SCHEMA_ACCESS_SCHEMA = os.environ.get("GAMMA_SCHEMA_ACCESS_SCHEMA", "")
-if GAMMA_SCHEMA_ACCESS_SCHEMA:
-    with open(f"{ANALYTICS}/databases/Scout_Data_Lake.yaml") as f:
-        database_uuid = yaml.safe_load(f)["uuid"]
-    granted_gamma_schema_access = grant_schema_access(
+# Gamma schema-access backfill (#687). Runs post-CLI so the Database rows are
+# guaranteed to exist (pre-existing, or just created by import-dashboards or
+# Pass 0). A schema permission names its database, so each grant covers the
+# schemas of one database only.
+granted_gamma_schema_access = {}
+for database_file, env_var in GAMMA_SCHEMA_ACCESS.items():
+    schemas = [name for name in os.environ.get(env_var, "").split(",") if name]
+    if not schemas:
+        continue
+    with open(f"{ANALYTICS}/databases/{database_file}") as f:
+        database = yaml.safe_load(f)
+    for schema in schemas:
         # "delta" matches the hardcoded catalog in the Trino sqlalchemy_uri
-        # this chart renders (scout-dashboards.databaseYaml in _helpers.tpl).
-        "Gamma",
-        database_uuid,
-        "delta",
-        GAMMA_SCHEMA_ACCESS_SCHEMA,
-    )
-    db.session.flush()
-else:
-    granted_gamma_schema_access = None
+        # this chart renders (scout-dashboards.zoneDatabaseYaml in _helpers.tpl).
+        granted = grant_schema_access("Gamma", database["uuid"], "delta", schema)
+        granted_gamma_schema_access[f"{database['database_name']}.{schema}"] = granted
+db.session.flush()
 
 # Pass 1: datasets. Sync columns/metrics on existing datasets by UUID.
 updated_datasets = skipped_datasets = 0

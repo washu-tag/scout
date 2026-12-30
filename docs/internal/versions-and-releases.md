@@ -442,6 +442,8 @@ This section documents all files containing version strings. The Release Workflo
 | `xnat-role-reconciler/VERSION` | entire file | `latest` |
 | `data-explorer/pyproject.toml` | `version` | `0.0.dev0` |
 | `data-explorer/VERSION` | entire file | `latest` |
+| `extractor/xnat-lake-loader/pyproject.toml` | `version` | `0.0.dev0` |
+| `extractor/xnat-lake-loader/VERSION` | entire file | `latest` |
 | `examples/xnat-explore-poc/pyproject.toml` | `version` | `0.0.dev0` |
 | `examples/xnat-explore-poc/VERSION` | entire file | `latest` |
 
@@ -486,6 +488,7 @@ This section documents all files containing version strings. The Release Workflo
 | `helm/hl7-listener/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 | `helm/hive-metastore/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"0.0.0-dev"` |
 | `helm/hive-metastore/values.yaml` | `image.tag` | `''` (falls back to `appVersion`) |
+| `helm/extractor/xnat-lake-loader/Chart.yaml` | `version`, `appVersion` | `0.0.0-dev`, `"latest"` |
 
 **Charts for External Applications** (do NOT update `appVersion`):
 

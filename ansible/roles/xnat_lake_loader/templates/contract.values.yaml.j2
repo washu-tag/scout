@@ -1,0 +1,13 @@
+image:
+  repository: '{{ xnat_lake_loader_image_repository }}'
+  tag: '{{ xnat_lake_loader_image_tag }}'
+  pullPolicy: '{{ xnat_lake_loader_image_pull_policy }}'
+worker:
+  enabled: false
+contract:
+  install: true
+  database:
+    host: '{{ xnat_postgres_cluster_name }}-rw'
+    name: '{{ xnat_postgres_db }}'
+  ownerSecret: xnat-postgres-credentials
+  readerSecret: '{{ xnat_lake_reader_secret }}'

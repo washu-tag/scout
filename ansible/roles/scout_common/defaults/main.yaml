@@ -408,6 +408,12 @@ enable_xnat: false
 # data_explorer_db_password when true.
 enable_data_explorer: false
 
+# XNAT is copied into the lake (docs/source/operate/xnat-lake.md). The xnat role
+# creates the read-only database role below; the xnat_lake_loader role installs
+# the data contract and the loader.
+xnat_lake_reader_role: scout_reader
+xnat_lake_reader_secret: xnat-postgres-scout-reader
+
 # --- XNAT plugins (shared) -------------------------------------------------
 # Defined here in scout_common, NOT the xnat role, because the staging Nexus
 # role derives its Maven proxy members from these (air-gapped resolution) and

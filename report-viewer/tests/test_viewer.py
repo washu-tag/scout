@@ -136,7 +136,7 @@ def test_trino_stats_reach_the_progress_store(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(trino_client, "_new_conn", lambda user: FakeConn())
+    monkeypatch.setattr(trino_client, "_new_conn", lambda user, zone: FakeConn())
     asyncio.run(
         trino_client.execute("SELECT 1", user="alice", progress_key="k", max_rows=1)
     )
@@ -219,7 +219,7 @@ def _fake_trino_conn(monkeypatch, cursor_cls):
         def close(self):
             pass
 
-    monkeypatch.setattr(trino_client, "_new_conn", lambda user: FakeConn())
+    monkeypatch.setattr(trino_client, "_new_conn", lambda user, zone: FakeConn())
 
 
 def test_a_disconnected_client_cancels_the_query(monkeypatch):
@@ -425,3 +425,56 @@ def test_a_search_says_whether_it_sets_its_own_order(
     r = client.get(f"/api/searches/{dsid}", headers=auth_headers)
     assert r.status_code == 200, r.text
     assert r.json()["ordered"] is ordered
+
+
+def test_trino_connections_name_the_zone(monkeypatch):
+    from scout_report_viewer import trino_client
+
+    opened = {}
+    monkeypatch.setattr(trino_client._default_cache, "get", lambda: "token")
+    monkeypatch.setattr(trino_client, "trino_connect", lambda **kw: opened.update(kw))
+
+    trino_client._new_conn("alice")
+    assert opened["extra_credential"] == [("zone", "clinical")]
+
+    trino_client._new_conn("alice", "research")
+    assert opened["extra_credential"] == [("zone", "research")]
+
+
+def test_a_query_runs_on_a_connection_in_its_zone(monkeypatch):
+    from scout_report_viewer import trino_client
+
+    zones = []
+
+    class FakeCursor:
+        description = [("n",)]
+
+        def __init__(self, **kw):
+            pass
+
+        def execute(self, sql):
+            pass
+
+        def fetchall(self):
+            return [[1]]
+
+        def cancel(self):
+            pass
+
+    class FakeConn:
+        def cursor(self, **kw):
+            return FakeCursor(**kw)
+
+        def close(self):
+            pass
+
+    def new_conn(user, zone):
+        zones.append(zone)
+        return FakeConn()
+
+    monkeypatch.setattr(trino_client, "_new_conn", new_conn)
+    asyncio.run(trino_client.execute("SELECT 1", user="alice", zone="research"))
+    asyncio.run(trino_client.execute_with_timeout("SELECT 1", 5, zone="research"))
+    asyncio.run(trino_client.execute("SELECT 1", user="alice"))
+
+    assert zones == ["research", "research", None]

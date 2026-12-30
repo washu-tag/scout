@@ -312,6 +312,7 @@ _trino_run() {
         "${as_user[@]}" \
         -H "X-Trino-Catalog: delta" \
         -H "X-Trino-Schema: default" \
+        -H "X-Trino-Extra-Credential: zone=clinical" \
         --data-binary "$sql")
 
     data='[]'
@@ -370,6 +371,7 @@ trino_query_expect_deny() {
         "${as_user[@]}" \
         -H "X-Trino-Catalog: delta" \
         -H "X-Trino-Schema: default" \
+        -H "X-Trino-Extra-Credential: zone=clinical" \
         --data-binary "$sql" -w "\n%{http_code}")
     # Trino accepts the POST and decides access once the query is planned, a
     # later nextUri hop, so follow the chain to its error or its end.

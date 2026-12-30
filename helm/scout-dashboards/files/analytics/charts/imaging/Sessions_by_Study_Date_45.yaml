@@ -1,0 +1,62 @@
+slice_name: Sessions by Study Date
+description: Image sessions by the month of their study date. Sessions with no date are left
+  out.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  datasource: 7__table
+  viz_type: echarts_timeseries_bar
+  slice_id: 45
+  x_axis: study_date
+  time_grain_sqla: P1M
+  adhoc_filters:
+    - clause: WHERE
+      subject: study_date
+      operator: TEMPORAL_RANGE
+      comparator: No filter
+      expressionType: SIMPLE
+    - clause: WHERE
+      subject: study_date
+      operator: IS NOT NULL
+      operatorId: IS_NOT_NULL
+      expressionType: SIMPLE
+  row_limit: 10000
+  metrics:
+    - count
+  groupby: []
+  truncate_metric: true
+  show_empty_columns: true
+  orientation: vertical
+  x_axis_title: Study date (monthly)
+  x_axis_title_margin: 30
+  y_axis_title: Image sessions
+  y_axis_title_margin: 30
+  y_axis_title_position: Left
+  sort_series_type: sum
+  sort_series_ascending: false
+  color_scheme: presetColors
+  time_shift_color: true
+  show_value: false
+  only_total: true
+  show_legend: false
+  legendType: scroll
+  legendOrientation: top
+  x_axis_time_format: smart_date
+  y_axis_format: SMART_NUMBER
+  y_axis_bounds:
+    - 0
+    - null
+  truncateXAxis: true
+  rich_tooltip: true
+  showTooltipTotal: false
+  tooltipTimeFormat: '%Y-%m'
+  extra_form_data: {}
+  dashboards:
+    - 3
+  annotation_layers: []
+query_context: null
+cache_timeout: null
+uuid: af23ab35-e8a6-4d36-aabf-d1bafe6cbedc
+version: 1.0.0
+dataset_uuid: 75e5e032-8aae-47e4-8b1b-1b343374792b

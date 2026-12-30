@@ -46,16 +46,19 @@ app: {{ include "scout-opa.fullname" . }}
 {{- define "scout-opa.scout" -}}
 {{- .Values.policy.scout | default (.Files.Get "files/scout.rego") -}}
 {{- end }}
+{{- define "scout-opa.scopes" -}}
+{{- .Values.policy.scopes | default (.Files.Get "files/scopes.rego") -}}
+{{- end }}
 
 {{/* Changes whenever the rules deciding query results change (the Trino
      policy or its static data); published as data.policy_revision. */}}
 {{- define "scout-opa.policyRevision" -}}
-{{- printf "%s%s" (include "scout-opa.rego" .) .Values.data.json | sha256sum | trunc 16 -}}
+{{- printf "%s%s%s" (include "scout-opa.rego" .) (include "scout-opa.scopes" .) .Values.data.json | sha256sum | trunc 16 -}}
 {{- end }}
 
 {{/* Rollout hash of every policy file + data + config + bundle-reader credsHash,
      so an in-place edit to a chart file still rolls pods at the fixed dev chart
      version. */}}
 {{- define "scout-opa.policyHash" -}}
-{{- printf "%s%s%s%s%s%s" (include "scout-opa.rego" .) (include "scout-opa.authz" .) (include "scout-opa.scout" .) .Values.data.json .Values.config.yaml .Values.bundleReader.credsHash | sha256sum | trunc 8 -}}
+{{- printf "%s%s%s%s%s%s%s" (include "scout-opa.rego" .) (include "scout-opa.scopes" .) (include "scout-opa.authz" .) (include "scout-opa.scout" .) .Values.data.json .Values.config.yaml .Values.bundleReader.credsHash | sha256sum | trunc 8 -}}
 {{- end }}

@@ -280,6 +280,27 @@ def test_with_auth_retry_gives_up_after_one_retry_on_persistent_401():
     assert len(calls) == 2  # initial attempt + one retry, then give up
 
 
+def test_connections_name_the_servers_zone(monkeypatch):
+    set_hub_auth_state()
+    monkeypatch.setenv("SCOUT_ZONE", "research")
+
+    scout.connect()
+    _query._get_engine()
+
+    credential = [("zone", "research")]
+    assert _connect_kwargs()["extra_credential"] == credential
+    engine_args = sqlalchemy_stub.create_engine.call_args.kwargs["connect_args"]
+    assert engine_args["extra_credential"] == credential
+
+
+def test_connections_name_no_zone_when_the_server_has_none():
+    set_hub_auth_state()
+
+    scout.connect()
+
+    assert "extra_credential" not in _connect_kwargs()
+
+
 def test_get_engine_is_cached_across_calls():
     # One long-lived engine (ADR 0024): the dynamic bearer refreshes per
     # request, so the engine is never disposed/rebuilt on rotation.

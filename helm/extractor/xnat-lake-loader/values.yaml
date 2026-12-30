@@ -1,0 +1,70 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/washu-tag/xnat-lake-loader
+  pullPolicy: IfNotPresent
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ''
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+# The worker Deployment. Turn it off for a release that only installs the contract (below).
+worker:
+  enabled: true
+
+# The XNAT data contract: a Job, run on every install and upgrade, that creates the contract views as
+# XNAT's database owner, grants them to the reader role, then checks as the reader that it can read the
+# contract and none of XNAT's own tables. It runs where the owner's Secret is, so usually as its own
+# release in XNAT's namespace. The reader role must already exist. Both Secrets are basic-auth
+# (`username`, `password`).
+contract:
+  install: false
+  database:
+    host: ''
+    port: 5432
+    name: xnat
+  ownerSecret: ''
+  readerSecret: ''
+
+# The worker's settings (src/xnatlake/config.py lists them): XNAT's database as the contract's reader,
+# the state database, the lake root and object storage, Temporal, and the write-capable Trino.
+env: []
+envFrom: []
+
+# XNAT's archive, mounted read-only at the path XNAT uses for it, so the file paths XNAT records
+# resolve here. It comes from the claim `existingClaim`, or from `volume` when that is set: any pod
+# volume source that holds the archive. The pod must run as a user or group that can read XNAT's
+# files (podSecurityContext).
+archive:
+  mountPath: /data/xnat/archive
+  subPath: ''
+  existingClaim: xnat-archive
+  volume: {}
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ''
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+resources: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

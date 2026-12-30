@@ -171,6 +171,27 @@ Useful when the transformer adds new derivative tables sharing a naming conventi
 
 **Caveat for `trino_filtered_tables`:** the row filter emits `<column> IN (...)` based on `trino_attribute_filters`, so every table matched by the prefix must have those columns or queries error with `COLUMN_NOT_FOUND`. Tables that match the prefix but are also in `trino_hidden_tables` are automatically excluded from row-filter scoping (no filter is emitted for them) — that's the safety latch keeping `reports_report_patient_mapping` correct under a `reports_` prefix.
 
+## Research tables follow XNAT's permissions
+
+The `research` tables that the {ref}`XNAT lake loader <xnat_lake_ref>` writes are not filtered by Keycloak
+attributes. Their rows are filtered by XNAT's own permissions, which the loader copies into the `access`
+tables on every run:
+
+- A user reads a row when XNAT gives them read access to that data type in the project that owns the row,
+  or in a project the session or subject is shared into.
+- A project that is public in XNAT is readable by every approved Scout user.
+- Users are matched to XNAT accounts through XNAT's identity provider link, so an XNAT account that was
+  never signed in to through Keycloak has no access in the lake.
+- A user sees only their own rows of `access.scope_members`, the shares they may read in
+  `access.scope_items`, and in `access.scopes` the projects that are not private or that they belong to.
+
+There is nothing to configure in the inventory: the rules ship with the policy
+(`helm/scout-opa/files/scopes.rego`), and any table added to either schema returns no rows until it has a
+rule. To change what someone can read, change it in XNAT; the lake follows on the loader's next run. The
+attribute filters above still decide which report rows a user sees.
+
+The metadata tables of these schemas (`studies$history` and the like) are hidden.
+
 ## See also
 
 * [Data Authorization](../user/data_authorization.md) — the end-user view of these restrictions

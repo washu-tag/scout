@@ -161,7 +161,7 @@ def _run_with_cursor(monkeypatch, cursor: _RowsCursor, **kwargs):
 
     conn = MagicMock()
     conn.cursor.return_value = cursor
-    monkeypatch.setattr(trino_client, "_new_conn", lambda user: conn)
+    monkeypatch.setattr(trino_client, "_new_conn", lambda user, zone: conn)
     return asyncio.run(trino_client.execute("SELECT n", user="alice", **kwargs))
 
 
@@ -197,7 +197,7 @@ def test_turning_a_large_result_into_rows_leaves_the_event_loop_free(
     monkeypatch.setattr(trino_client, "_normalize", slow)
     conn = MagicMock()
     conn.cursor.return_value = _RowsCursor(6)
-    monkeypatch.setattr(trino_client, "_new_conn", lambda user: conn)
+    monkeypatch.setattr(trino_client, "_new_conn", lambda user, zone: conn)
 
     async def scenario():
         ticks = 0

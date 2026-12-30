@@ -42,6 +42,7 @@ spec:
             - --authorization=basic
             - /policies/authz.rego
             - /policies/policy.rego
+            - /policies/scopes.rego
             - /policies/scout.rego
             - /policies/data.json
           ports:

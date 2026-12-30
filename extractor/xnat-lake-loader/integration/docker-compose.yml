@@ -1,0 +1,89 @@
+# XNAT with its database, the two Trinos Scout runs (one that can write the catalog, one behind OPA
+# with the repo's policy), and the loader's image, in which the tests run. Synthetic data only.
+name: xnat-lake-it
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: xnat
+      POSTGRES_USER: xnat
+      POSTGRES_PASSWORD: xnat
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U xnat -d xnat']
+      interval: 2s
+      retries: 60
+  xnat:
+    # Published for linux/amd64 only; emulated on arm64 hosts.
+    image: ghcr.io/nrgxnat/xnat:1.10.2.1
+    platform: linux/amd64
+    depends_on:
+      db:
+        condition: service_healthy
+    ports: ['127.0.0.1:18640:8080']
+    volumes:
+      - archive:/data/xnat/archive
+      - ./xnat-conf.properties:/data/xnat/home/config/xnat-conf.properties:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'curl',
+          '-sf',
+          '-u',
+          'admin:admin',
+          'http://localhost:8080/xapi/siteConfig/initialized',
+        ]
+      interval: 5s
+      retries: 180
+  opa:
+    image: openpolicyagent/opa:1.21.4
+    command:
+      ['run', '--server', '--addr=0.0.0.0:8181', '--authorization=basic', '/policy', '/data.json']
+    volumes:
+      - ../../../helm/scout-opa/files:/policy:ro
+      - ./opa/data.json:/data.json:ro
+  trino-rw:
+    image: trinodb/trino:484
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog:ro
+      - lake:/data/lake
+  trino:
+    image: trinodb/trino:484
+    depends_on: [opa]
+    ports: ['127.0.0.1:18641:8080']
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog:ro
+      - ./trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - lake:/data/lake
+  tests:
+    profiles: ['tests']
+    build: ..
+    # XNAT's group, which may read the archive.
+    user: '65532:1000'
+    working_dir: /integration
+    environment:
+      XNAT_URL: http://xnat:8080
+      XNAT_DB_HOST: db
+      XNAT_DB_NAME: xnat
+      XNAT_DB_USER: scout_reader
+      XNAT_DB_PASSWORD: reader-local-only
+      # Grants go through XNAT's login links, as on a site with an identity provider.
+      XNAT_AUTH_METHOD: localdb
+      DB_HOST: db
+      DB_NAME: scout_ingest
+      DB_USER: xnat
+      DB_PASSWORD: xnat
+      LAKE_ROOT: /lake/tables
+      TRINO_HOST: trino-rw
+      BATCH_UNITS: '8'
+    volumes:
+      - .:/integration:ro
+      - archive:/data/xnat/archive:ro
+      - lake:/lake
+volumes:
+  archive:
+  lake:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=65532,gid=1000,mode=0775
