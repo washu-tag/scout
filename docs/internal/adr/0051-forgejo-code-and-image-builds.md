@@ -30,7 +30,9 @@ Requirements:
   runs the build runners. Both install as Pluggable Apps.
 - Forgejo answers at `git.<domain>`, because its container registry needs the root
   of a host.
-- Packages and images are stored in a MinIO bucket, not on Forgejo's volume.
+- Everything but the git repos is stored in a MinIO bucket: images and other
+  packages, LFS objects, attachments, build logs and artifacts, and archives. Forgejo's
+  volume keeps only the repos and Forgejo's own files, so it grows with code alone.
 - Forgejo's Keycloak client ships as a realm fragment (ADR 0037).
 - Both charts limit egress for every pod in their namespaces, and their
   `pluggable_apps` entries set `own_egress_policy`, so an air-gapped site's staging
