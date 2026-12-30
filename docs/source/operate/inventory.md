@@ -1115,10 +1115,11 @@ keep JupyterHub's default `subdomain_hook`.
   from the same artifact as the launchpad.
 - **The first sign-in in each browser after the upgrade** clears every app login and
   everything the apps stored in that browser. Tell users beforehand to finish or save drafts.
-- **A notebook server that runs during the upgrade** accepts its earlier login until it stops,
-  by default after 48 hours at most (`jupyter_cull_max_age`): until then, the next user of a
-  browser can open it at its own address. To end this at once, stop the running servers, which
-  ends the work in them:
+- **A notebook server that runs during the upgrade** keeps a login that the launchpad cannot
+  clear until the server stops, by default after 48 hours at most (`jupyter_cull_max_age`).
+  While its owner's Keycloak session lasts, for example on another computer, and for some
+  minutes after, the next user of a browser can open it at its own address. To end this at
+  once, stop the running servers, which ends the work in them:
   `kubectl delete pod -n <scout_analytics_namespace> -l component=singleuser-server`.
 - **"You are signed out. … could not clear an earlier sign-in from …"** names the hosts
   that the launchpad could not clear. Run the `curl` check for each. A different answer

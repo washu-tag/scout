@@ -245,10 +245,11 @@ A site switches on in two steps, in this order:
    the hub's host on aws, so the browser also sends the hub's login cookie to another user's
    notebook server when a user opens a page of it, and the owner of that server can read it.
 
-   The launchpad and JupyterHub restart separately, and earlier JupyterHub logins stay valid until
-   JupyterHub and each running notebook server have restarted: until then, the next user of a
-   browser can still open Notebooks as the earlier user. Wait for the restart of the hub, then
-   stop the running notebook servers, which ends the work in them:
+   The launchpad and JupyterHub restart separately, and the launchpad cannot clear a JupyterHub
+   login from before the restart. Until JupyterHub and each running notebook server have
+   restarted, the next user of a browser can open them as the earlier user, unless the earlier
+   user's Keycloak session ended some minutes before, as after Sign out. Wait for the restart of
+   the hub, then stop the running notebook servers, which ends the work in them:
    `kubectl delete pod -n <scout_analytics_namespace> -l component=singleuser-server`.
 
 With only step 1, the launchpad clears nothing, which is harmless. With only step 2, the
