@@ -1125,8 +1125,9 @@ keep JupyterHub's default `subdomain_hook`.
   under "Turn clearing on again", so that browsers forget such hosts.
 - **Every tile's host must reach the clear route**, also `superset.<server_hostname>` of
   the built-in tile Analytics on a site that does not run the app. A host that does not
-  answer the `curl` check ends the sign-in at every change of user: make the host reach the
-  clear route, or remove a tile that the site added. The built-in Notebooks tile shows only
+  answer the `curl` check signs out every user who loads the launchpad, administrators
+  included: make the host reach the clear route, or remove a tile that the site added by
+  deleting its ConfigMap with `kubectl`. The built-in Notebooks tile shows only
   while `launchpad_jupyter_hubs` lists a JupyterHub.
 - **"… couldn't prepare …. Try again."** means that the launchpad could not read or save
   which app logins are cleared, or could not clear a host that has no tile. When the

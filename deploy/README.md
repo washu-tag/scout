@@ -238,10 +238,13 @@ A site switches on in two steps, in this order:
    brings both. Then, for each app host,
    `curl -X POST -H "Origin: https://<server_hostname>" https://<app host>/.scout/clear-login`
    must answer `{"cleared":true}`.
-2. **The launchpad.** Set `launchpad_clear_app_logins: "true"` in `cluster-vars`.
+2. **The launchpad.** Set `launchpad_clear_app_logins: "true"` in `cluster-vars`. JupyterHub
+   then restarts with login cookies that the launchpad can clear. All notebook servers share
+   the hub's host on aws, so the browser also sends the hub's login cookie to another user's
+   notebook server when a user opens a page of it, and the owner of that server can read it.
 
 With only step 1, the launchpad clears nothing, which is harmless. With only step 2, the
-clear of an app host fails, so every change of user on a browser ends the sign-in with the
+clear of an app host fails, so every user who loads the launchpad is signed out with the
 notice that names the host.
 
 A site switches off in the reverse order: first the key back to `"false"`, after which the
