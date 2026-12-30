@@ -8,8 +8,16 @@ call() { curl -sf -u "$ADMIN_USER:$ADMIN_PASSWORD" -H 'Content-Type: application
 
 until call "$api/version" >/dev/null; do echo "waiting for forgejo"; sleep 5; done
 
-call "$api/orgs/$ORG" >/dev/null ||
+if call "$api/orgs/$ORG" >/dev/null; then
+  team=$(call "$api/orgs/$ORG/teams" | grep -o '"id":[0-9]*,"name":"Owners"' | head -n 1 | cut -d: -f2 | cut -d, -f1)
+  owners=$(call "$api/teams/$team/members?limit=50" | grep -o '"login":"[^"]*"' | cut -d'"' -f4)
+  if [ "$owners" != "$ADMIN_USER" ]; then
+    echo "$ORG is owned by someone other than $ADMIN_USER alone (owners: $owners); remove them or rename the org before builds can use it"
+    exit 1
+  fi
+else
   call -X POST "$api/orgs" -d "{\"username\":\"$ORG\",\"visibility\":\"public\"}" >/dev/null
+fi
 call "$api/repos/$ORG/$REPO" >/dev/null ||
   call -X POST "$api/orgs/$ORG/repos" -d "{\"name\":\"$REPO\",\"private\":false,\"auto_init\":true,\"default_branch\":\"main\"}" >/dev/null
 
