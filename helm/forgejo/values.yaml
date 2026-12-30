@@ -213,7 +213,9 @@ upstream:
     limits: { memory: 1Gi }
   gitea:
     # Read through the metrics-proxy container. Traefik refuses /metrics on every
-    # listener (templates/ingress.yaml).
+    # listener (templates/ingress.yaml). With metrics off, also drop the prometheus.io
+    # podAnnotations below, or Prometheus keeps a target that is always down; the
+    # metrics-proxy container and its two volumes can then go too.
     metrics:
       enabled: true
     podAnnotations:
