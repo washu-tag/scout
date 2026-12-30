@@ -29,7 +29,7 @@
         "type": "query",
         "datasource": { "type": "prometheus", "uid": "${datasource}" },
         "query": {
-          "query": "label_values(gitea_build_info, namespace)",
+          "query": "label_values(kube_deployment_spec_replicas{deployment=\"forgejo\"}, namespace)",
           "refId": "namespace"
         },
         "refresh": 2
@@ -75,7 +75,7 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "max(up{namespace=\"$namespace\"})",
+          "expr": "max(up{namespace=\"$namespace\", pod=~\"forgejo-[a-z0-9]+-[a-z0-9]{5}\"}) or vector(0)",
           "instant": true
         }
       ]
@@ -139,6 +139,7 @@
       "title": "CPU",
       "gridPos": { "x": 8, "y": 5, "w": 8, "h": 7 },
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "interval": "1m",
       "fieldConfig": { "defaults": { "unit": "cores" } },
       "targets": [
         {
@@ -256,7 +257,7 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "time() - max(kube_cronjob_status_last_successful_time{namespace=\"$runner_namespace\", cronjob=\"forgejo-runner-cleanup\"})",
+          "expr": "(time() - max(kube_cronjob_status_last_successful_time{namespace=\"$runner_namespace\", cronjob=\"forgejo-runner-cleanup\"})) or (time() - max(kube_cronjob_created{namespace=\"$runner_namespace\", cronjob=\"forgejo-runner-cleanup\"}))",
           "instant": true
         }
       ]
@@ -274,13 +275,13 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "round(sum(increase(kube_job_status_succeeded{namespace=\"$runner_namespace\", job_name=~\"forgejo-runner-[0-9a-f]{8}\"}[$__interval])))",
+          "expr": "clamp_min(sum(kube_job_status_succeeded{namespace=\"$runner_namespace\", job_name=~\"forgejo-runner-[0-9a-f]{8}\"}) - sum(kube_job_status_succeeded{namespace=\"$runner_namespace\", job_name=~\"forgejo-runner-[0-9a-f]{8}\"} offset $__interval), 0)",
           "legendFormat": "succeeded"
         },
         {
           "refId": "B",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "round(sum(increase(kube_job_status_failed{namespace=\"$runner_namespace\", job_name=~\"forgejo-runner-[0-9a-f]{8}\"}[$__interval])))",
+          "expr": "clamp_min(sum(kube_job_status_failed{namespace=\"$runner_namespace\", job_name=~\"forgejo-runner-[0-9a-f]{8}\"}) - sum(kube_job_status_failed{namespace=\"$runner_namespace\", job_name=~\"forgejo-runner-[0-9a-f]{8}\"} offset $__interval), 0)",
           "legendFormat": "failed"
         }
       ]
