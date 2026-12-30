@@ -49,8 +49,10 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `launchpad_clear_app_logins` (`"true"` or `"false"`) makes the launchpad clear the
   apps' own logins from a browser after a sign-in by another user (ADR 0051); an omitted
   one is true on-prem and false on aws, where a site first takes the edge with the clear
-  routes ([App hosts on aws](#app-hosts-on-aws)). A site's own app with a second JupyterHub,
-  a login cookie on a path of its own, or, on aws, no tile is listed in the values of the
+  routes ([App hosts on aws](#app-hosts-on-aws)). `gen_cluster_vars.py` rejects any other
+  value; in a `cluster-vars` written by hand, a wrong one can stop JupyterHub on aws.
+  A site's own app with a second JupyterHub, a login cookie on a path of its own, or, on aws,
+  no tile is listed in the values of the
   `launchpad` HelmRelease ([App Logins on a Shared Browser](../docs/source/operate/inventory.md#app-logins-on-a-shared-browser)).
   `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
   App's principal may read: `ALL`, which Ansible defaults to, a
@@ -242,6 +244,12 @@ A site switches on in two steps, in this order:
    then restarts with login cookies that the launchpad can clear. All notebook servers share
    the hub's host on aws, so the browser also sends the hub's login cookie to another user's
    notebook server when a user opens a page of it, and the owner of that server can read it.
+
+   The launchpad and JupyterHub restart separately, and earlier JupyterHub logins stay valid until
+   JupyterHub and each running notebook server have restarted: until then, the next user of a
+   browser can still open Notebooks as the earlier user. Wait for the restart of the hub, then
+   stop the running notebook servers, which ends the work in them:
+   `kubectl delete pod -n <scout_analytics_namespace> -l component=singleuser-server`.
 
 With only step 1, the launchpad clears nothing, which is harmless. With only step 2, the
 clear of an app host fails, so every user who loads the launchpad is signed out with the

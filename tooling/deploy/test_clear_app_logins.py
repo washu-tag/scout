@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 import ansible_render as ar
-from gen_cluster_vars import build, check
+from gen_cluster_vars import build, check, main
 from test_site_name_renders import helm_render, needs_flux_and_helm
 from test_valkey_endpoints import flux_render
 
@@ -43,6 +43,33 @@ def test_the_default_follows_the_mode(values, required, mode, default):
 )
 def test_the_site_can_choose(values, required, mode, site, written):
     assert build({**values, "service_mode": mode, KEY: site}, required)[KEY] == written
+
+
+@pytest.mark.parametrize(
+    "switch,written",
+    [
+        pytest.param(True, "true", id="JSON true"),
+        pytest.param(False, "false", id="JSON false"),
+        pytest.param("True", "true", id="capital letter"),
+        pytest.param("yes", None, id="yes is refused"),
+        pytest.param("ture", None, id="typing error is refused"),
+        pytest.param("", None, id="empty is refused"),
+    ],
+)
+def test_cluster_vars_hold_only_true_or_false(
+    values, tmp_path, capsys, switch, written
+):
+    source, out = tmp_path / "values.json", tmp_path / "cluster-vars.yaml"
+    source.write_text(json.dumps({**values, KEY: switch}))
+    args = ["--values", str(source), "-o", str(out)]
+    if written is None:
+        with pytest.raises(SystemExit):
+            main(args)
+        assert f"{KEY} must be true or false" in capsys.readouterr().err
+        assert not out.exists()
+    else:
+        main(args)
+        assert yaml.safe_load(out.read_text())["data"][KEY] == written
 
 
 def launchpad(drop=(), **site):

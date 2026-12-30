@@ -68,6 +68,8 @@ SITE_NAMES = {"product_name": "XNAT", "scout_env": ""}
 _SITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,()-]{0,63}")
 # The xnat role's check: prefs-init.ini skips the one XNAT's admin UI makes.
 XNAT_SITE_ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,23}")
+# JupyterHub's chart accepts any value, and its hub does not start with a wrong one.
+CLEAR_APP_LOGINS = "launchpad_clear_app_logins"
 
 
 def unquotable(data: dict) -> list:
@@ -281,9 +283,10 @@ def build(values: dict, required: list, rules: dict = None) -> dict:
     values = {**component_defaults(rules or {}, values), **values}
     # On aws the clear routes need site steps first (ADR 0051), as in base/launchpad/edge.yaml.
     values.setdefault(
-        "launchpad_clear_app_logins",
+        CLEAR_APP_LOGINS,
         "false" if values.get("service_mode") == "aws" else "true",
     )
+    values[CLEAR_APP_LOGINS] = str(values[CLEAR_APP_LOGINS]).lower()
     for key, default in SITE_NAMES.items():
         if key in values:
             values[key] = str(values[key]).strip() or default
@@ -401,6 +404,10 @@ def main(argv=None) -> None:
             "underscores, at most 24 characters; put a name with spaces in "
             "xnat_site_name\n"
         )
+        raise SystemExit(1)
+
+    if data.get(CLEAR_APP_LOGINS, "true") not in ("true", "false"):
+        sys.stderr.write("{} must be true or false\n".format(CLEAR_APP_LOGINS))
         raise SystemExit(1)
 
     text = render_configmap(data, args.name, args.namespace)
