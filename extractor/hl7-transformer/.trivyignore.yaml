@@ -143,9 +143,10 @@ vulnerabilities:
       - opt/spark/jars/snappy-java-1.1.10.8.jar
     expired_at: 2027-01-31
     statement: >-
-      Snappy.compress(ByteBuffer, ByteBuffer) in the snappy-java that Spark
-      bundles can overflow a destination buffer that is too small. Parquet, its
-      caller in Spark, always allocates Snappy.maxCompressedLength.
+      snappy-java bundled by Spark; no Spark release ships a fixed version yet.
+      The overflow needs a caller that gives Snappy.compress(ByteBuffer, ByteBuffer)
+      a destination smaller than maxCompressedLength; Parquet's Snappy compressor
+      sizes its buffer from it, and Spark's shuffle compresses through byte arrays.
       Remove when Spark bundles snappy-java >=1.1.10.9.
   - id: CVE-2026-108106
     paths:

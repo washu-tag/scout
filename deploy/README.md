@@ -173,14 +173,13 @@ An app host is a host under `server_hostname` that serves one app; this artifact
   `report_viewer_alb_class`. A missing or empty key is `alb`; `gen_cluster_vars.py` does
   not write these keys, so a site adds one by hand.
 
-Tested on a real load balancer (ADR 0051): on EKS Auto Mode, the load balancer follows
-`alb.ingress.kubernetes.io/group.order`, so the rule of a clear Ingress comes before the
-app's. Only the load balancer group and the rule order were tested, over HTTP and without
-a login. Not tested on a real load balancer: HTTPS, the OIDC sign-in on the app's Ingress,
-the load balancer cookies, the redirect rules, and the two-user browser test. The three
-host-named redirect rules are new: sites have run a redirect of two rules without a host
-name, with each app on a load balancer of its own. Clearing stays off on aws until that
-test has passed.
+Tested on real load balancers of EKS Auto Mode (ADR 0051), with HTTPS, the OIDC sign-in and a
+site's own Ingresses: the two-user browser test passes, the load balancer cookies are gone
+after a clear, and the load balancer follows `alb.ingress.kubernetes.io/group.order`, so the
+rule of a clear Ingress comes before the app's. Not tested on a real load balancer: this
+edge's own files with their three host-named redirect rules, and standard EKS. Sites have run
+a redirect of two rules without a host name, with each app on a load balancer of its own.
+Keep clearing off on an aws site until the two-user test has passed there.
 
 Where the group comes from depends on the controller. On **EKS Auto Mode**
 (`eks.amazonaws.com/alb`) only `group.name` in the IngressClassParams of the Ingress's
@@ -239,10 +238,13 @@ A site switches on in two steps, in this order:
    brings both. Then, for each app host,
    `curl -X POST -H "Origin: https://<server_hostname>" https://<app host>/.scout/clear-login`
    must answer `{"cleared":true}`.
-2. **The launchpad.** Set `launchpad_clear_app_logins: "true"` in `cluster-vars`.
+2. **The launchpad.** Set `launchpad_clear_app_logins: "true"` in `cluster-vars`. JupyterHub
+   then restarts with login cookies that the launchpad can clear. All notebook servers share
+   the hub's host on aws, so the browser also sends the hub's login cookie to another user's
+   notebook server when a user opens a page of it, and the owner of that server can read it.
 
 With only step 1, the launchpad clears nothing, which is harmless. With only step 2, the
-clear of an app host fails, so every change of user on a browser ends the sign-in with the
+clear of an app host fails, so every user who loads the launchpad is signed out with the
 notice that names the host.
 
 A site switches off in the reverse order: first the key back to `"false"`, after which the

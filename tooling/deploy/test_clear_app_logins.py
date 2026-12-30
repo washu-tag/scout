@@ -2,13 +2,15 @@
 render of the launchpad with its per-mode edge values, then the launchpad chart."""
 
 import json
+import re
 
 import pytest
 import yaml
 
+import ansible_render as ar
 from gen_cluster_vars import build, check
 from test_site_name_renders import helm_render, needs_flux_and_helm
-from test_valkey_endpoints import DEPLOY, flux_render
+from test_valkey_endpoints import flux_render
 
 KEY = "launchpad_clear_app_logins"
 MODES = [("on-prem", "true"), ("aws", "false")]
@@ -109,8 +111,36 @@ def test_the_launchpad_clears_as_cluster_vars_say(values, mode, site, clears):
             assert "\\." + host.replace(".", "\\.") + "$" in match
 
 
-def test_the_listed_jupyterhub_runs_with_cookies_that_the_launchpad_can_clear():
-    docs = yaml.safe_load_all((DEPLOY / "base/jupyter/resources.yaml").read_text())
+@needs_flux_and_helm
+@pytest.mark.parametrize(
+    "mode,site,clearable",
+    [
+        pytest.param("on-prem", "true", True, id="on-prem on"),
+        pytest.param("on-prem", "false", True, id="on-prem off"),
+        pytest.param("aws", "true", True, id="aws on"),
+        pytest.param("aws", "false", False, id="aws off"),
+        pytest.param("aws", None, False, id="aws cluster-vars without the key"),
+    ],
+)
+def test_jupyterhub_shares_its_cookies_on_aws_only_to_clear_them(mode, site, clearable):
+    named = {"drop": (KEY,)} if site is None else {KEY: site}
+    docs = flux_render("flux/jupyter.yaml", "jupyter", service_mode=mode, **named)
     release = next(d for d in docs if d["kind"] == "HelmRelease")
-    hub = release["spec"]["values"]["hub"]["config"]["JupyterHub"]
-    assert hub["cookie_host_prefix_enabled"] is True
+    edge = next(d for d in docs if d["metadata"]["name"] == f"jupyter-edge-{mode}")
+    values = yaml.safe_load(edge["data"]["values.yaml"])
+    assert {"kind": "ConfigMap", "name": f"jupyter-edge-{mode}"} in release["spec"][
+        "valuesFrom"
+    ]
+    own = release["spec"]["values"]["hub"]["config"]["JupyterHub"]
+    assert "cookie_host_prefix_enabled" not in own
+    hub = values["hub"]["config"]["JupyterHub"]
+    assert hub["cookie_host_prefix_enabled"] is clearable
+
+
+@pytest.mark.parametrize(
+    "switch,passed", [(True, "true"), (False, "false"), ("ture", "ture")]
+)
+def test_the_role_leaves_a_mistyped_switch_for_the_chart_to_refuse(switch, passed):
+    tasks = (ar.ROLES / "launchpad/tasks/deploy.yaml").read_text()
+    (expression,) = re.findall(r"clearAppLogins: '(.*)'", tasks)
+    assert ar.environment().from_string(expression).render({KEY: switch}) == passed
