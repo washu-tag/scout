@@ -66,13 +66,14 @@ export async function ssoSessionActive(jwt: JWT): Promise<boolean | null> {
   return data.active === true;
 }
 
-// Ends the SSO session behind the refresh token, for every browser and app that uses it.
-// Keycloak answers 400 for a session that is over already.
-export async function endSsoSession(refreshToken: string): Promise<void> {
+// Ends the SSO session behind the refresh token, for every browser and app that uses it, and
+// says whether Keycloak did.
+export async function endSsoSession(refreshToken: string): Promise<boolean> {
   const res = await tokenRequest(
     'logout',
     { refresh_token: refreshToken },
     AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
   ).catch(() => null);
-  if (!res || res.status >= 500) console.warn('Keycloak did not end the session');
+  if (!res?.ok) console.warn(`Keycloak did not end the session: ${res?.status ?? 'no answer'}`);
+  return res?.ok === true;
 }

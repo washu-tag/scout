@@ -92,7 +92,7 @@ spec:
             {{- end }}
             {{- with .Values.auth.clearMarkersSince }}
             - name: LAUNCHPAD_CLEAR_MARKERS_SINCE
-              value: {{ . | quote }}
+              value: {{ include "launchpad.pastTime" (list . "auth.clearMarkersSince") | quote }}
             {{- end }}
             - name: LAUNCHPAD_CATALOG_DIRS
               value: "/app/config/catalog{{ if .Values.catalog.discovery.enabled }}:/app/config/discovered{{ end }}"

@@ -100,6 +100,7 @@ TESTS=(
   superset POST /superset/explore_json/ 401 "Superset chart data API"
   superset GET /sqllab/ 401 "Superset SQL Lab"
   superset GET /superset/welcome/ 401 "Superset welcome page"
+  superset GET /health 401 "Superset health, open in Superset itself"
 
   # JupyterHub
   jupyter GET / 401 "JupyterHub root"
@@ -108,6 +109,7 @@ TESTS=(
   jupyter GET /hub/oauth_callback 401 "JupyterHub OAuth callback"
   jupyter GET /hub/spawn 401 "JupyterHub spawn page"
   jupyter POST /hub/spawn 401 "JupyterHub spawn action"
+  jupyter GET /hub/health 401 "JupyterHub health, open in JupyterHub itself"
   testuser.jupyter GET /user/testuser/ 401 "JupyterHub user notebook"
 
   # Open WebUI (Chat)
@@ -116,6 +118,8 @@ TESTS=(
   chat GET /api/v1/chats/ 401 "Open WebUI chats API"
   chat POST /api/v1/chats/00000000-0000-0000-0000-000000000000 401 "Open WebUI API create chat"
   chat DELETE /api/v1/chats/00000000-0000-0000-0000-000000000000 401 "Open WebUI API delete specific chat"
+  chat GET /health 401 "Open WebUI health, open in Open WebUI itself"
+  chat GET /api/config 401 "Open WebUI config, open in Open WebUI itself"
 
   # Report Viewer
   report-viewer GET / 401 "Report Viewer root"
@@ -131,6 +135,8 @@ TESTS=(
   grafana GET /admin 401 "Grafana admin page"
   grafana GET /api/user 401 "Grafana API"
   grafana GET /apis/ 401 "Grafana Kubernetes-style API"
+  grafana GET /healthz 401 "Grafana health page, open in Grafana itself"
+  grafana GET /api/health 401 "Grafana health API, open in Grafana itself"
 
   # Temporal
   temporal GET / 401 "Temporal UI root"
@@ -139,6 +145,8 @@ TESTS=(
   temporal GET /namespaces/default/workflows 401 "Temporal UI workflows API"
   temporal GET /api/v1/namespaces 401 "Temporal API"
   temporal GET /auth/refresh 401 "Temporal token refresh"
+  temporal GET /healthz 401 "Temporal UI health, open in Temporal itself"
+  temporal GET /api/v1/settings 401 "Temporal UI settings, open in Temporal itself"
 
   # MinIO Console
   minio GET / 401 "MinIO root"

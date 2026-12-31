@@ -1056,11 +1056,18 @@ drafts and display settings. The launchpad does not clear before the sign-in, at
 or when the same user signs in again. Dashboards, notebooks and files on the server are
 not touched.
 
-A failed clear of a tile's host ends the Scout sign-in. The page then shows
+A failed clear ends the Scout sign-in. The page then shows
 `You are signed out. <site name> could not clear an earlier sign-in from <hosts>.` with a
-button "Try again". When the launchpad could not tell what to clear, or could not clear a
-host that has no tile, the sign-in stays, no app opens, and the page shows
-`<site name> couldn't prepare <app>. Try again.` with a button "Retry".
+button "Try again", or `You may still be signed in.` when Keycloak did not end the session. This
+applies to the host of every tile and footer link, every listed JupyterHub, the notebook
+hosts of the earlier and the new user, the hosts in `auth.clearHosts`, and the hosts that the
+earlier user opened. When the launchpad could not tell what to clear, or could not clear
+another host that the user opens for the first time, the sign-in stays, the app does not
+open, and the page shows `<site name> couldn't prepare <app>. Try again.` with a button
+"Retry".
+
+A clear waits up to 20 seconds for a host, because Chrome needs several seconds to empty a
+large cache. It needs Chrome or Edge 120, Firefox 126 or Safari 17, or a later version.
 
 Clearing does not protect against:
 
@@ -1103,8 +1110,8 @@ keep JupyterHub's default `subdomain_hook`.
 - **The clear route.** The launchpad clears an app's login through the path
   `/.scout/clear-login` on that app's host. `make install-launchpad` creates the clear
   route, a Traefik IngressRoute named `launchpad-clear-login`, which sends this one path to
-  the launchpad. The clear route covers every host directly under `server_hostname` and every
-  user's notebook host; the launchpad clears none of Keycloak's and OAuth2 Proxy's. To check a host, run
+  the launchpad. The clear route covers every host under `server_hostname`; the launchpad
+  clears none of Keycloak's and OAuth2 Proxy's. To check a host, run
   `curl -X POST -H "Origin: https://<server_hostname>" https://grafana.<server_hostname>/.scout/clear-login`,
   which should answer `{"cleared":true}`.
 - **Upgrade with `make all`.** Grafana, Superset and Temporal each get a second Ingress,
@@ -1128,7 +1135,12 @@ keep JupyterHub's default `subdomain_hook`.
   browser could not empty what the app stored, for example while another tab of the app is
   open: close that tab and choose "Try again". A named host that no longer exists was
   opened in that browser by an earlier user: set `launchpad_clear_markers_since` as described
-  under "Turn clearing on again", so that browsers forget such hosts.
+  under "Turn clearing on again", so that browsers forget such hosts. Do the same whenever you
+  remove an app's DNS name.
+- **Every user's notebook host must reach the clear route**, also of a user who never opened a
+  notebook: `<username>.jupyter.<server_hostname>` needs a DNS name and a certificate for
+  `*.jupyter.<server_hostname>`. Run the `curl` check for `check.jupyter.<server_hostname>`. A
+  site without notebooks sets `launchpad_jupyter_hubs: []` instead.
 - **Every tile's host must reach the clear route**, also `superset.<server_hostname>` of
   the built-in tile Analytics on a site that does not run the app. A host that does not
   answer the `curl` check signs out every user who loads the launchpad, administrators
@@ -1136,7 +1148,8 @@ keep JupyterHub's default `subdomain_hook`.
   deleting its ConfigMap with `kubectl`. The built-in Notebooks tile shows only
   while `launchpad_jupyter_hubs` lists a JupyterHub.
 - **"… couldn't prepare …. Try again."** means that the launchpad could not read or save
-  which app logins are cleared, or could not clear a host that has no tile. When the
+  which app logins are cleared, or could not clear a host that the user opens for the first
+  time. When the
   launchpad's log says `clearing app logins: the edge names no user` (written once after
   each start of the pod), the Traefik middleware `oauth2-proxy-auth` does not pass on the
   header `X-Auth-Request-Preferred-Username`; run `make install-auth`. Otherwise check that
@@ -1148,13 +1161,15 @@ keep JupyterHub's default `subdomain_hook`.
   `launchpad_clear_markers_since` to the current time in UTC as a quoted string, the output
   of `date -u +%Y-%m-%dT%H:%M:%SZ`. The launchpad keeps a cookie in each browser that
   records whose app logins may remain there. It is out of date after a time without
-  clearing, so the launchpad ignores every such cookie from before that time.
+  clearing, so the launchpad ignores every such cookie from before that time. The launchpad then
+  does not know the earlier user, and clears that user's notebook host only when someone opens
+  it from the launchpad.
 
 Each host in `launchpad_jupyter_hubs` and `launchpad_app_cookies` must be in lower case and
 under `server_hostname`, and each `path` must start with `/`. With a list that the launchpad
 cannot read, no app opens or every change of user ends the sign-in, and the launchpad's log
-has the line `LAUNCHPAD_<SETTING> is not a valid list`. While `launchpad_clear_markers_since` is not a
-time, or is a time in the future, every sign-in clears as after a change of user.
+has the line `LAUNCHPAD_<SETTING> is not a valid list`. `make install-launchpad` fails when
+`launchpad_clear_markers_since` has another form or is a time in the future.
 
 The launchpad also clears the login of a [Pluggable App](../customize/index.md) that has a
 launchpad tile and a host directly under `server_hostname`.

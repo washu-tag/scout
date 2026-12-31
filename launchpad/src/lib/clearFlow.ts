@@ -8,6 +8,8 @@ const CLEARING = 'clearing';
 const LOCK_WAIT_MS = 40_000;
 const SIGN_OUT_LIMIT_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 3_000;
+// For every try at a host: Chrome empties a large cache one host after another before it answers.
+const CLEAR_LIMIT_MS = 20_000;
 const RETRY_AFTER_MS = [0, 1_000, 3_000];
 // Time for every tab to close its app frames: an answer to a frame could bring a login back.
 const CLOSE_FRAMES_MS = 250;
@@ -32,6 +34,9 @@ export function hostAccess(access: AppAccess, host: string): HostAccess {
 }
 
 export type OpenResult = AppAccess | 'failed' | 'session';
+
+// Gets the hosts of a failed clear, then again with whether the sign-out that follows worked.
+export type SignInEnded = (hosts: string[], signedOut?: boolean) => void;
 
 export interface FlowDeps {
   fetch: typeof fetch;
@@ -138,11 +143,12 @@ export function createClearFlow(deps: FlowDeps) {
   }
 
   async function clearOne(host: string): Promise<boolean> {
+    const signal = AbortSignal.timeout(CLEAR_LIMIT_MS);
     const cleared = await attempt(async () => {
       const response = await fetch(`https://${host}/.scout/clear-login`, {
         method: 'POST',
         credentials: 'include',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal,
       });
       const answer = response.ok
         ? ((await response.json()) as { cleared?: unknown }).cleared
@@ -172,38 +178,41 @@ export function createClearFlow(deps: FlowDeps) {
   }
 
   // Ends the Scout sign-in: Keycloak's session and the load balancer's at the server, which
-  // needs the launchpad's session, then that one. Gives the sign-out address of the edge.
-  async function endSession(): Promise<string | null> {
+  // needs the launchpad's session, then that one. Gives the sign-out address of the edge, and
+  // whether Keycloak's session ended.
+  async function endSession(): Promise<{ edge: string | null; ok: boolean }> {
     try {
       clearing();
     } catch {
       // The sign-out goes on without the other tabs.
     }
-    const address = await fetch('/api/signout', {
+    const result = await fetch('/api/signout', {
       method: 'POST',
       signal: AbortSignal.timeout(SIGN_OUT_LIMIT_MS),
     })
-      .then((response) => response.json())
-      .then(({ redirectUrl }) => (typeof redirectUrl === 'string' ? redirectUrl : null))
-      .catch(() => null);
+      .then(async (response) => {
+        const { redirectUrl, ended } = await response.json();
+        return { edge: typeof redirectUrl === 'string' ? redirectUrl : null, ok: ended === true };
+      })
+      .catch(() => ({ edge: null, ok: false }));
     // The sign-out of the edge comes next, whatever happens to the launchpad's own.
     await Promise.race([deps.signOut().catch(() => {}), sleep(SIGN_OUT_LIMIT_MS)]);
-    return address;
+    return result;
   }
 
-  function openApps(ended: (hosts: string[]) => void): Promise<OpenResult> {
+  function openApps(ended: SignInEnded): Promise<OpenResult> {
     return openAppsIn(true, ended);
   }
 
   // The same after another tab announced a full clear. Clearing in full here too would make the
   // two tabs restart each other for as long as the marker cannot be saved.
-  function followApps(ended: (hosts: string[]) => void): Promise<OpenResult> {
+  function followApps(ended: SignInEnded): Promise<OpenResult> {
     return openAppsIn(false, ended);
   }
 
   // A host that cannot be cleared may hold another user's login, so the sign-in ends. `ended`
   // gets those hosts first: the page stays, and the edge's session ends through a request.
-  function openAppsIn(inFull: boolean, ended: (hosts: string[]) => void): Promise<OpenResult> {
+  function openAppsIn(inFull: boolean, ended: SignInEnded): Promise<OpenResult> {
     return withLock<OpenResult>(
       LOCK_WAIT_MS,
       async () => {
@@ -217,7 +226,7 @@ export function createClearFlow(deps: FlowDeps) {
           const { failed } = await clearAll(state.targets);
           if (failed.length > 0) {
             ended(failed);
-            const edge = await endSession();
+            const { edge, ok } = await endSession();
             if (edge) {
               await fetch(edge, {
                 mode: 'no-cors',
@@ -225,6 +234,7 @@ export function createClearFlow(deps: FlowDeps) {
                 signal: AbortSignal.timeout(SIGN_OUT_LIMIT_MS),
               }).catch(() => {});
             }
+            ended(failed, ok);
             return 'session';
           }
           if (!(await report({ full: state.full, cleared: state.targets }))) return 'failed';
@@ -241,9 +251,11 @@ export function createClearFlow(deps: FlowDeps) {
         const before = await readState();
         if (typeof before === 'string') return before;
         if (before.state === 'off') return EVERY_APP;
-        if (before.state === 'clear') return 'failed';
-        if (!before.clean.includes(host)) {
-          const result = await clearAll([host]);
+        if (before.full) return 'failed';
+        const targets = new Set([...before.targets, host]);
+        before.clean.forEach((clean) => targets.delete(clean));
+        if (targets.size > 0) {
+          const result = await clearAll([...targets]);
           if (!(await report({ full: false, cleared: result.cleared }))) return 'failed';
         }
         const after = await readState();
@@ -260,7 +272,7 @@ export function createClearFlow(deps: FlowDeps) {
 
   // Sign out clears nothing: the next sign-in of another user does.
   function signOut(): Promise<string | null> {
-    return withLock(SIGN_OUT_LIMIT_MS, endSession, endSession);
+    return withLock(SIGN_OUT_LIMIT_MS, endSession, endSession).then(({ edge }) => edge);
   }
 
   return { openApps, followApps, openHost, signOut };

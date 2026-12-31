@@ -131,11 +131,12 @@ def test_the_launchpad_clears_as_cluster_vars_say(values, mode, site, clears):
 
     assert len(routes) == on_prem
     for route in routes:
-        rules = [rule["match"] for rule in route["spec"]["routes"]]
-        hosts = [site_host, f"jupyter.{site_host}"]
-        assert len(rules) == len(hosts)
-        for match, host in zip(rules, hosts):
-            assert "\\." + host.replace(".", "\\.") + "$" in match
+        (rule,) = route["spec"]["routes"]
+        hosts = re.search(r"HostRegexp\(`(.+?)`\)", rule["match"])[1]
+        for app in ["grafana.", "alice.jupyter.", "viewer.apps."]:
+            assert re.search(hosts, app + site_host), app
+        for other in [site_host, f"grafana.{site_host}.example.org"]:
+            assert not re.search(hosts, other), other
 
 
 @needs_flux_and_helm

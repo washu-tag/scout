@@ -182,9 +182,9 @@ ingress:
   #    hosts:
   #      - chart-example.local
 
-# Traefik IngressRoute that sends /.scout/clear-login of every host directly under `host`, and of
-# every user's host of auth.jupyterHubs, to the launchpad. auth.clearAppLogins needs it wherever
-# Traefik is the edge; it changes nothing while auth.clearAppLogins is off.
+# Traefik IngressRoute that sends /.scout/clear-login of every host under `host` to the launchpad.
+# auth.clearAppLogins needs it wherever Traefik is the edge; it changes nothing while
+# auth.clearAppLogins is off.
 clearLoginRoute:
   enabled: false
   # The launchpad's host.
@@ -298,7 +298,8 @@ auth:
   # - {host: chat.launchpad.example.com, name: refresh_token, path: /api/v1/auths}
   appCookies: []
   # Set to the current time (date -u +%Y-%m-%dT%H:%M:%SZ) when clearing is turned on again
-  # after a time without it. Browsers that were last cleared before then are cleared in full.
+  # after a time without it; a future time fails. Browsers that were last cleared before then are
+  # cleared in full.
   clearMarkersSince: ''
 
 # Additional environment variables

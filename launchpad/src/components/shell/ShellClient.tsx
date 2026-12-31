@@ -126,20 +126,32 @@ function SessionEnded({ siteName, onSignIn }: { siteName: string; onSignIn: () =
 }
 
 // Shown in place of the launchpad, with no app on the page, after a clear failed and ended the
-// sign-in.
-function SignInEnded({ siteName, hosts }: { siteName: string; hosts: string[] }) {
+// sign-in. `signedOut` is undefined while the sign-out runs.
+function SignInEnded({
+  siteName,
+  hosts,
+  signedOut,
+}: {
+  siteName: string;
+  hosts: string[];
+  signedOut?: boolean;
+}) {
+  const signingOut = signedOut === undefined;
+  const status = signedOut ? 'You are signed out.' : 'You may still be signed in.';
   return (
     <div
       role="alert"
       className="flex min-h-screen w-full flex-col items-center justify-center gap-4 bg-slate-50 p-4 text-center dark:bg-slate-950"
     >
       <p className="text-sm text-slate-600 dark:text-slate-400">
-        You are signed out. {siteName} could not clear an earlier sign-in from {hosts.join(', ')}.
+        {signingOut ? 'Signing you out…' : status} {siteName} could not clear an earlier sign-in
+        from {hosts.join(', ')}. Close every other tab that shows one of these apps, then try again.
       </p>
       <button
         type="button"
+        disabled={signingOut}
         onClick={() => window.location.reload()}
-        className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+        className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
       >
         Try again
       </button>
@@ -465,10 +477,10 @@ export default function ShellClient({
     };
   }, [checkSession]);
   // The hosts of a failed clear, which ended the sign-in.
-  const [uncleared, setUncleared] = useState<string[] | null>(null);
-  const signInEnded = useCallback((hosts: string[]) => {
+  const [uncleared, setUncleared] = useState<{ hosts: string[]; signedOut?: boolean } | null>(null);
+  const signInEnded = useCallback((hosts: string[], signedOut?: boolean) => {
     signingOut.current = true;
-    setUncleared(hosts);
+    setUncleared({ hosts, signedOut });
   }, []);
   const openApps = useCallback(() => clearFlow.openApps(signInEnded), [signInEnded]);
   const followApps = useCallback(() => clearFlow.followApps(signInEnded), [signInEnded]);
@@ -543,7 +555,7 @@ export default function ShellClient({
       if (!request) return false;
       const { chip, address, href } = request;
       setLocations((current) => ({ ...current, [chip.id]: address }));
-      reopen(chip.id, href);
+      reopen(chip.id, href, new URL(href).hostname);
       router.push(address);
       return true;
     },
@@ -716,7 +728,7 @@ export default function ShellClient({
     signOutRef.current = signOutOfScout;
   });
 
-  if (uncleared) return <SignInEnded siteName={siteName} hosts={uncleared} />;
+  if (uncleared) return <SignInEnded siteName={siteName} {...uncleared} />;
 
   if (gate === 'wait' || gate === 'sign-in') {
     return (

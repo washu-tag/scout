@@ -75,6 +75,14 @@ def test_a_switch_that_is_not_true_or_false_does_not_render(tmp_path):
     assert "auth.clearAppLogins must be true or false" in result.stderr
 
 
+@pytest.mark.parametrize("since", ["yesterday", "2026-01-15", "2999-01-01T00:00:00Z"])
+def test_markers_since_that_is_not_a_past_time_does_not_render(tmp_path, since):
+    """The launchpad would reject every marker, so no app would open."""
+    result = render(tmp_path, {"auth": {**ON, "clearMarkersSince": since}})
+    assert result.returncode != 0
+    assert "auth.clearMarkersSince must be a past time in UTC" in result.stderr
+
+
 ROUTE = {"enabled": True, "host": "scout.example.com"}
 PATH = "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))"
 
@@ -101,7 +109,7 @@ def test_clear_route_of_the_app_hosts(tmp_path, enabled):
     (rule,) = route["spec"]["routes"]
     assert rule == {
         "kind": "Rule",
-        "match": f"HostRegexp(`^[a-z0-9-]+\\.scout\\.example\\.com$`) && {PATH}",
+        "match": f"HostRegexp(`^([a-z0-9-]+\\.)+scout\\.example\\.com$`) && {PATH}",
         "priority": 20000,
         "services": [{"name": "t-launchpad", "port": 3000}],
     }
@@ -113,20 +121,6 @@ def test_a_site_cannot_move_the_clear_route(tmp_path):
     (got,) = clear_routes(tmp_path, {"clearLoginRoute": route})
     assert got["spec"]["entryPoints"] == ["websecure"]
     assert got["spec"]["routes"][0]["priority"] == 20000
-
-
-def test_clear_route_of_the_hosts_per_user(tmp_path):
-    hubs = [
-        {"host": "jupyter.scout.example.com", "userHosts": True},
-        {"host": "hub.scout.example.com", "userHosts": False},
-    ]
-    values = {"clearLoginRoute": ROUTE, "auth": {"jupyterHubs": hubs}}
-    (route,) = clear_routes(tmp_path, values)
-    apps, users = route["spec"]["routes"]
-    assert users == {
-        **apps,
-        "match": f"HostRegexp(`^[a-z0-9-]+\\.jupyter\\.scout\\.example\\.com$`) && {PATH}",
-    }
 
 
 def test_clear_route_without_a_host_does_not_render(tmp_path):

@@ -201,7 +201,10 @@ test.describe('App logins follow the Scout sign-in', () => {
     await refusePosts(context, `https://${appHost(app)}${CLEAR_ROUTE}**`);
     await expireSignIn(context);
     await signInToScout(page, home(), next);
-    await expect(signedOut(page)).toContainText(`from ${appHost(app)}.`, { timeout: 60_000 });
+    await expect(signedOut(page)).toContainText(
+      `from ${appHost(app)}. Close every other tab that shows one of these apps`,
+      { timeout: 60_000 },
+    );
     await expect(page.locator('iframe')).toHaveCount(0);
     const edge = async () =>
       (await page.request.get(`https://auth.${hostname()}/oauth2/auth`)).status();

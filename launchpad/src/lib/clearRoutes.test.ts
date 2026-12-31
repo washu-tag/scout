@@ -468,9 +468,9 @@ describe('/api/signout', () => {
     const req = await request(`${HOME}/api/signout`, { body: {}, headers: { cookie, ...headers } });
     return signout(req);
   };
-  const ended = async (response: Response, redirectUrl: string | null) => {
+  const ended = async (response: Response, redirectUrl: string | null, ended = true) => {
     assert.strictEqual(response.status, 200);
-    assert.deepStrictEqual(await response.json(), { redirectUrl });
+    assert.deepStrictEqual(await response.json(), { redirectUrl, ended });
     const cookies = response.headers.getSetCookie();
     assert.strictEqual(cookies.filter((cookie) => cookie.startsWith('AWSELBAuth')).length, 4);
   };
@@ -518,19 +518,23 @@ describe('/api/signout', () => {
     [
       'does not answer',
       () => Promise.reject(new TypeError('fetch failed')),
-      ['Keycloak did not end the session'],
+      ['Keycloak did not end the session: no answer'],
     ],
     [
       'has an error',
       async () => new Response(null, { status: 502 }),
-      ['Keycloak did not end the session'],
+      ['Keycloak did not end the session: 502'],
     ],
-    ['knows no such session', async () => new Response(null, { status: 400 }), []],
+    [
+      'refuses the client',
+      async () => new Response(null, { status: 401 }),
+      ['Keycloak did not end the session: 401'],
+    ],
   ];
   for (const [name, answer, warned] of silent) {
     it(`still answers when Keycloak ${name}`, async () => {
       keycloak(answer);
-      await ended(await call(jwt), process.env.OAUTH2_PROXY_SIGN_OUT_URL!);
+      await ended(await call(jwt), process.env.OAUTH2_PROXY_SIGN_OUT_URL!, false);
       assert.deepStrictEqual(warnings, warned);
     });
   }
@@ -548,14 +552,15 @@ describe('/api/signout', () => {
 
   it("removes the load balancer's cookies without a session, and with the setting off", async () => {
     const fetched = keycloak(async () => new Response(null, { status: 204 }));
-    await ended(await call(null), process.env.OAUTH2_PROXY_SIGN_OUT_URL!);
+    await ended(await call(null), process.env.OAUTH2_PROXY_SIGN_OUT_URL!, false);
     await ended(
       await call({ username: 'alice', sub: 'a' }),
       process.env.OAUTH2_PROXY_SIGN_OUT_URL!,
+      false,
     );
     process.env.LAUNCHPAD_CLEAR_APP_LOGINS = 'false';
     delete process.env.OAUTH2_PROXY_SIGN_OUT_URL;
-    await ended(await call(null), null);
+    await ended(await call(null), null, false);
     assert.strictEqual(fetched.mock.callCount(), 0);
   });
 });

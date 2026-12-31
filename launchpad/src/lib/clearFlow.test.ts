@@ -47,7 +47,7 @@ function browser(
     post = 204,
     answer = () => json({ cleared: true }),
     stuck = [],
-    signout = () => json({ redirectUrl: EDGE }),
+    signout = () => json({ redirectUrl: EDGE, ended: true }),
     edge = () => new Response(null),
     ...deps
   }: Options = {},
@@ -182,7 +182,9 @@ describe('openApps', () => {
   const endedBy = async (states: ClearState[], options: Options, follows = false) => {
     const tab = browser(states, options);
     const hosts: string[][] = [];
-    const ended = (failed: string[]) => {
+    const ended = (failed: string[], signedOut?: boolean) => {
+      if (signedOut !== undefined)
+        return void tab.events.push(signedOut ? 'signed out' : 'still signed in');
       hosts.push(failed);
       tab.events.push('ended');
     };
@@ -203,7 +205,14 @@ describe('openApps', () => {
       );
       assert.strictEqual(result, 'session');
       assert.deepStrictEqual(hosts, [[GRAFANA]]);
-      assert.deepStrictEqual(steps, ['ended', 'clearing', 'signout', 'sign-out', 'edge']);
+      assert.deepStrictEqual(steps, [
+        'ended',
+        'clearing',
+        'signout',
+        'sign-out',
+        'edge',
+        'signed out',
+      ]);
       assert.deepStrictEqual(reports, []);
       assert.strictEqual(events.filter((event) => event === 'state').length, 1);
       assert.strictEqual(events.filter((event) => event.startsWith('clear grafana')).length, 3);
@@ -221,21 +230,38 @@ describe('openApps', () => {
     throw new TypeError('Failed to fetch');
   };
   const endings: [string, Options, string[]][] = [
-    ['the launchpad does not answer', { signout: fails }, ['signout', 'sign-out']],
-    ['the launchpad has an error', { signout: () => json({}, 500) }, ['signout', 'sign-out']],
+    [
+      'the launchpad does not answer',
+      { signout: fails },
+      ['signout', 'sign-out', 'still signed in'],
+    ],
+    [
+      'the launchpad has an error',
+      { signout: () => json({}, 500) },
+      ['signout', 'sign-out', 'still signed in'],
+    ],
     [
       'the edge has no sign-out address',
-      { signout: () => json({ redirectUrl: null }) },
-      ['signout', 'sign-out'],
+      { signout: () => json({ redirectUrl: null, ended: true }) },
+      ['signout', 'sign-out', 'signed out'],
+    ],
+    [
+      'Keycloak does not end the session',
+      { signout: () => json({ redirectUrl: EDGE, ended: false }) },
+      ['signout', 'sign-out', 'edge', 'still signed in'],
     ],
     [
       'its own sign-out fails',
       { signOut: () => Promise.reject(new Error('offline')) },
-      ['signout', 'edge'],
+      ['signout', 'edge', 'signed out'],
     ],
-    ['its own sign-out hangs', { signOut: () => new Promise(() => {}) }, ['signout', 'edge']],
-    ['the tabs cannot be told', { clearing: fails }, ['signout', 'sign-out', 'edge']],
-    ['the edge does not answer', { edge: fails }, ['signout', 'sign-out', 'edge']],
+    [
+      'its own sign-out hangs',
+      { signOut: () => new Promise(() => {}) },
+      ['signout', 'edge', 'signed out'],
+    ],
+    ['the tabs cannot be told', { clearing: fails }, ['signout', 'sign-out', 'edge', 'signed out']],
+    ['the edge does not answer', { edge: fails }, ['signout', 'sign-out', 'edge', 'signed out']],
   ];
   for (const [name, options, steps] of endings) {
     it(`shows the hosts first and takes every other step when ${name}`, async () => {
@@ -294,7 +320,7 @@ describe('openApps', () => {
     assert.strictEqual(await loop.flow.openApps(never), 'failed');
   });
 
-  it('gives up on a state request after 3 seconds, and on a clear after 3', async (t) => {
+  it('gives up on a state request after 3 seconds, and on every try of a clear after 20', async (t) => {
     const limits: number[] = [];
     t.mock.method(AbortSignal, 'timeout', (ms: number) => {
       limits.push(ms);
@@ -308,7 +334,10 @@ describe('openApps', () => {
     assert.deepStrictEqual(limits, [3000, 3000, 3000]);
     limits.length = 0;
     await browser([needed([CHAT]), state({})]).flow.openApps(never);
-    assert.deepStrictEqual(limits, [3000, 3000, 3000, 3000], 'state, clear, report, state');
+    assert.deepStrictEqual(limits, [3000, 20000, 3000, 3000], 'state, clear, report, state');
+    limits.length = 0;
+    await endedBy([needed([CHAT])], { broken: [CHAT] });
+    assert.strictEqual(limits.filter((ms) => ms === 20000).length, 1, 'one limit for three tries');
   });
 
   it('reports a session that is gone or belongs to another user', async () => {
@@ -352,7 +381,23 @@ describe('openHost', () => {
     assert.strictEqual(hostAccess((await flow.openHost(host)) as AppAccess, host), 'blocked');
   });
 
-  it('stops when the state is unknown, off, or needs a clear', async () => {
+  it('also clears the host of a tile added since the page loaded', async () => {
+    const added = state({ state: 'clear', clean: [CHAT], targets: [GRAFANA] });
+    const { flow, reports } = browser([added, state({ clean: [CHAT, GRAFANA, host] })]);
+    const access = (await flow.openHost(host)) as AppAccess;
+    assert.deepStrictEqual(reports, [{ full: false, cleared: [GRAFANA, host] }]);
+    assert.strictEqual(hostAccess(access, host), 'open');
+
+    const failing = browser([added, state({ ...added, clean: [CHAT, host] })], {
+      broken: [GRAFANA],
+    });
+    const left = (await failing.flow.openHost(host)) as AppAccess;
+    assert.deepStrictEqual(failing.reports, [{ full: false, cleared: [host] }]);
+    assert.strictEqual(hostAccess(left, host), 'open');
+    assert.strictEqual(hostAccess(left, GRAFANA), 'blocked');
+  });
+
+  it('stops when the state is unknown, off, or needs a full clear', async () => {
     assert.strictEqual(await browser([503]).flow.openHost(host), 'failed');
     assert.strictEqual(await browser([440]).flow.openHost(host), 'session');
     assert.strictEqual(await browser([state({ state: 'off' })]).flow.openHost(host), EVERY_APP);
@@ -438,8 +483,9 @@ describe('the lock between tabs', () => {
     assert.strictEqual(limits[0], 5_000);
     order.length = 0;
     const failing = browser([needed([CHAT])], { ...deps, broken: [CHAT] });
-    await failing.flow.openApps(() => order.push('ended'));
-    assert.deepStrictEqual(order, ['locked scout-clear', 'ended', 'sign-out', 'released']);
+    await failing.flow.openApps((_, signedOut) => order.push(`ended ${signedOut}`));
+    const steps = ['ended undefined', 'sign-out', 'ended true'];
+    assert.deepStrictEqual(order, ['locked scout-clear', ...steps, 'released']);
   });
 
   it('gives up on a lock that stays taken, except for Sign out', async () => {
