@@ -138,7 +138,7 @@ configOverrides:
             "remote_app": {
                 "client_id": "superset",
                 "client_secret": "{{ keycloak_superset_client_secret }}",
-                "client_kwargs": {"scope": "openid"},
+                "client_kwargs": {"scope": "openid"{% if superset_trust_traefik_ca | bool %}, "verify": "/etc/secrets/trusted-ca/ca.crt"{% endif %}},
                 "api_base_url": "{{ keycloak_realm_url }}/protocol/",
                 "access_token_url": "{{ keycloak_oidc_token_url }}",
                 "authorize_url": "{{ keycloak_oidc_auth_url }}",
@@ -285,6 +285,11 @@ extraVolumes:
   - name: head-extra
     configMap:
       name: superset-head-extra
+{% if superset_trust_traefik_ca | bool %}
+  - name: superset-trusted-ca
+    secret:
+      secretName: superset-trusted-ca
+{% endif %}
 extraVolumeMounts:
   - name: scout-logo
     mountPath: /app/superset/static/assets/images/scout.png
@@ -309,6 +314,11 @@ extraVolumeMounts:
     mountPath: /app/superset/templates/head_custom_extra.html
     subPath: head_custom_extra.html
     readOnly: true
+{% if superset_trust_traefik_ca | bool %}
+  - name: superset-trusted-ca
+    mountPath: /etc/secrets/trusted-ca
+    readOnly: true
+{% endif %}
 init:
   # Override the apache/superset chart's default firstname/lastname so the
   # local admin user shows as "Scout Admin" in the Superset UI. Only takes

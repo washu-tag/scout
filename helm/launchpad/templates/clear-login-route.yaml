@@ -1,0 +1,29 @@
+{{- /*
+Sends /.scout/clear-login of every app host to the launchpad, which clears that host's app
+logins there (ADR 0051). No middleware: the launchpad checks the Origin of the request itself,
+and an answer only expires cookies in the browser that asks.
+Its priority is above every other router of an app host (open-in-launchpad: 10000).
+*/ -}}
+{{- if eq (toString .Values.clearLoginRoute.enabled) "true" -}}
+{{- $route := .Values.clearLoginRoute -}}
+{{- $host := required "clearLoginRoute.enabled needs clearLoginRoute.host" $route.host -}}
+{{- $request := "Path(`/.scout/clear-login`) && (Method(`GET`) || Method(`POST`))" -}}
+{{- $hosts := printf "HostRegexp(`^([a-z0-9-]+\\.)+%s$`)" ($host | replace "." "\\.") -}}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "launchpad.fullname" . }}-clear-login
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: {{ printf "%s && %s" $hosts $request | quote }}
+      priority: 20000
+      services:
+        - name: {{ include "launchpad.fullname" . }}
+          port: {{ .Values.service.port }}
+  tls: {}
+{{- end }}

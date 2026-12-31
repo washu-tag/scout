@@ -1,13 +1,26 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { getToken } from 'next-auth/jwt';
+import { cookieNames, expired, expiredAlbCookies } from '@/lib/clearLogin';
+import { edgeUserDiffers, fromLaunchpad, usesAlbIdentity } from '@/lib/clearMarker';
+import { endSsoSession } from '@/lib/keycloakToken';
+import { SESSION_TOKEN } from '@/lib/sessionCookie';
 
-// Hands the client the oauth2-proxy (ingress) sign-out URL so the account menu can
-// redirect there after next-auth has cleared its own session.
-//
-// Deliberately NOT under /api/auth: a route there shadows next-auth's own
-// /api/auth/signout (App Router static segments beat the [...nextauth] catch-all),
-// so signOut() never reaches next-auth's handler — and since the session cookie
-// is httpOnly, only that handler can expire it. Living here keeps next-auth's
-// signout intact, so the launchpad logout actually clears the next-auth cookie.
-export async function POST() {
-  return NextResponse.json({ redirectUrl: process.env.OAUTH2_PROXY_SIGN_OUT_URL || null });
+// Not under /api/auth: a route there shadows next-auth's own signout. This answer
+// removes the launchpad's session too: once the load balancer's cookies are gone, the load
+// balancer refuses next-auth's signout.
+export async function POST(req: NextRequest) {
+  if (!fromLaunchpad(req)) return new NextResponse(null, { status: 403 });
+  const jwt = await getToken({ req });
+  const ended = jwt?.refreshToken ? await endSsoSession(jwt.refreshToken) : false;
+  // Keycloak's logout page would ask the user whom the load balancer just let in to log out.
+  const stays = usesAlbIdentity() && edgeUserDiffers(req, jwt);
+  const response = NextResponse.json({
+    redirectUrl: (!stays && process.env.OAUTH2_PROXY_SIGN_OUT_URL) || null,
+    ended,
+  });
+  const session = cookieNames(req.headers.get('cookie')).filter((name) => SESSION_TOKEN.test(name));
+  for (const cookie of [...expiredAlbCookies(), ...session.map((name) => expired(name, '/'))]) {
+    response.headers.append('Set-Cookie', cookie);
+  }
+  return response;
 }

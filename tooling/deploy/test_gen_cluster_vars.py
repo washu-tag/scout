@@ -30,16 +30,6 @@ FIXTURE = HERE / "fixtures" / "cluster-vars.values.json"
 REQUIRED = HERE.parents[1] / "deploy" / "required-vars.txt"
 
 
-@pytest.fixture
-def values():
-    return json.loads(FIXTURE.read_text())
-
-
-@pytest.fixture
-def required():
-    return load_required(REQUIRED)
-
-
 def test_sizing_computations_exact(values):
     """The 2 jvm_memory_to_k8s sizings, to exact strings."""
     d = derive(values)

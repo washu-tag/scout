@@ -27,7 +27,7 @@ subjectKeyIdentifier = hash
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:scout.test,DNS:*.scout.test
+subjectAltName = DNS:scout.test,DNS:*.scout.test,DNS:*.jupyter.scout.test
 authorityKeyIdentifier = keyid,issuer
 EOF
 openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \

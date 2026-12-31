@@ -102,3 +102,28 @@ Called with (list <value> "<key>").
 {{- end -}}
 {{- $name -}}
 {{- end }}
+
+{{/*
+"true" when the launchpad clears app logins. Any other text than true or false fails, so a
+typing error cannot turn clearing off.
+*/}}
+{{- define "launchpad.clearAppLogins" -}}
+{{- $switch := toString .Values.auth.clearAppLogins -}}
+{{- if not (has $switch (list "true" "false")) -}}
+{{- fail "auth.clearAppLogins must be true or false" -}}
+{{- end -}}
+{{- if eq $switch "true" -}}true{{- end -}}
+{{- end }}
+
+{{/*
+A past time as `date -u +%Y-%m-%dT%H:%M:%SZ` prints it; anything else fails.
+Called with (list <value> "<key>").
+*/}}
+{{- define "launchpad.pastTime" -}}
+{{- $time := index . 0 | toString -}}
+{{- $now := dateInZone "2006-01-02T15:04:05Z" now "UTC" -}}
+{{- if or (not (regexMatch "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$" $time)) (gt $time $now) -}}
+{{- fail (printf "%s must be a past time in UTC, such as %s, but is %s" (index . 1) $now $time) -}}
+{{- end -}}
+{{- $time -}}
+{{- end }}

@@ -6,6 +6,7 @@ import {
   type Page,
   type TestInfo,
 } from '@playwright/test';
+import { appUser, openApp } from '../helpers/app-user';
 import { framedApps, isFrameRefusal, restartState } from '../helpers/restart-state';
 import { openInFrame, signInAtKeycloak, signInToScout, TestUser } from '../helpers/scout-auth';
 
@@ -38,14 +39,15 @@ async function newPage(browser: Browser, testInfo: TestInfo, storageState?: Stor
   return { page: await context.newPage(), refusals, callbacks };
 }
 
-async function openAndWaitForCallback(page: Page, callbacks: string[], app: string) {
-  await openInFrame(page, appUrl(app));
+async function openAndSignIn(page: Page, callbacks: string[], app: string) {
+  await openApp(page, app);
   await expect
     .poll(() => callbacks.includes(`${app}.${hostname}`), {
       timeout: 60_000,
       message: `${app} frame receives the Keycloak callback`,
     })
     .toBe(true);
+  expect(await appUser(page, app)).toBe(user.username);
 }
 
 test.describe.serial('Browser restart', () => {
@@ -62,7 +64,7 @@ test.describe.serial('Browser restart', () => {
 
     await test.step('sign in and open every framed app', async () => {
       await signInToScout(page, home, user);
-      for (const app of apps) await openAndWaitForCallback(page, callbacks, app);
+      for (const app of apps) await openAndSignIn(page, callbacks, app);
     });
 
     await test.step('build the control and restart states', async () => {
@@ -116,7 +118,7 @@ test.describe.serial('Browser restart', () => {
 
     await test.step('open every framed app', async () => {
       for (const app of apps) {
-        await openAndWaitForCallback(page, callbacks, app);
+        await openAndSignIn(page, callbacks, app);
         expect(refusals).toEqual([]);
       }
     });

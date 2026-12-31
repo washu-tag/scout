@@ -3,7 +3,7 @@
 #
 # Verifies that all protected Scout endpoints reject unauthenticated requests
 # (no cookies, no tokens) and that unprotected endpoints remain accessible.
-# Tests run over both HTTPS and HTTP for the full test matrix.
+# Tests run over both HTTPS and HTTP, except the clear route, which exists only on HTTPS.
 #
 # Usage:
 #   ./auth-curl-tests.sh scout.example.com
@@ -97,8 +97,10 @@ TESTS=(
   superset GET /logout/ 401 "Superset logout"
   superset GET /dashboard/list/ 401 "Superset dashboard listing"
   superset GET /api/v1/dashboard/ 401 "Superset dashboard API"
+  superset POST /superset/explore_json/ 401 "Superset chart data API"
   superset GET /sqllab/ 401 "Superset SQL Lab"
   superset GET /superset/welcome/ 401 "Superset welcome page"
+  superset GET /health 401 "Superset health, open in Superset itself"
 
   # JupyterHub
   jupyter GET / 401 "JupyterHub root"
@@ -107,6 +109,7 @@ TESTS=(
   jupyter GET /hub/oauth_callback 401 "JupyterHub OAuth callback"
   jupyter GET /hub/spawn 401 "JupyterHub spawn page"
   jupyter POST /hub/spawn 401 "JupyterHub spawn action"
+  jupyter GET /hub/health 401 "JupyterHub health, open in JupyterHub itself"
   testuser.jupyter GET /user/testuser/ 401 "JupyterHub user notebook"
 
   # Open WebUI (Chat)
@@ -115,6 +118,8 @@ TESTS=(
   chat GET /api/v1/chats/ 401 "Open WebUI chats API"
   chat POST /api/v1/chats/00000000-0000-0000-0000-000000000000 401 "Open WebUI API create chat"
   chat DELETE /api/v1/chats/00000000-0000-0000-0000-000000000000 401 "Open WebUI API delete specific chat"
+  chat GET /health 401 "Open WebUI health, open in Open WebUI itself"
+  chat GET /api/config 401 "Open WebUI config, open in Open WebUI itself"
 
   # Report Viewer
   report-viewer GET / 401 "Report Viewer root"
@@ -128,18 +133,31 @@ TESTS=(
   grafana GET /dashboards 401 "Grafana dashboards listing"
   grafana GET /alerting/list 401 "Grafana alert listing"
   grafana GET /admin 401 "Grafana admin page"
+  grafana GET /api/user 401 "Grafana API"
+  grafana GET /apis/ 401 "Grafana Kubernetes-style API"
+  grafana GET /healthz 401 "Grafana health page, open in Grafana itself"
+  grafana GET /api/health 401 "Grafana health API, open in Grafana itself"
 
   # Temporal
   temporal GET / 401 "Temporal UI root"
   temporal GET /auth/sso/callback 401 "Temporal SSO callback"
   temporal GET /login 401 "Temporal UI login page"
   temporal GET /namespaces/default/workflows 401 "Temporal UI workflows API"
+  temporal GET /api/v1/namespaces 401 "Temporal API"
+  temporal GET /auth/refresh 401 "Temporal token refresh"
+  temporal GET /healthz 401 "Temporal UI health, open in Temporal itself"
+  temporal GET /api/v1/settings 401 "Temporal UI settings, open in Temporal itself"
 
   # MinIO Console
   minio GET / 401 "MinIO root"
   minio GET /oauth_callback 401 "MinIO OAuth callback"
   minio GET /browser/ 401 "MinIO browser UI"
   minio GET /browser/lake/hl7 401 "MinIO browser HL7 bucket"
+
+  # Clear route of the app hosts (ADR 0051). POST@launchpad: a POST with the launchpad's Origin.
+  superset POST@launchpad /.scout/clear-login 200 "Clear route answers without a sign-in"
+  superset POST /.scout/clear-login 403 "Clear route refuses a POST without Origin"
+  "" GET /.scout/clear-login 401 "No clear route on the launchpad host"
 
   # Keycloak (unprotected — must be accessible for OAuth flows)
   keycloak GET /realms/scout/.well-known/openid-configuration 200 "Keycloak OIDC discovery"
@@ -214,12 +232,19 @@ run_test() {
 
   TOTAL=$((TOTAL + 1))
 
+  local origin=()
+  if [[ "$method" == POST@launchpad ]]; then
+    method=POST
+    origin=(-H "Origin: https://${HOSTNAME}")
+  fi
+
   # Run curl — capture status code and redirect URL
   local output
   local exit_code=0
   output=$(curl -s -o /dev/null \
     -w '%{http_code}\n%{redirect_url}' \
     -X "$method" \
+    ${origin[@]+"${origin[@]}"} \
     --max-redirs 0 \
     -m "$TIMEOUT" \
     "$url" 2>/dev/null) || exit_code=$?
@@ -296,7 +321,7 @@ run_test() {
 echo ""
 printf "${BOLD}AuthZ Tests — Unauthenticated Access${RESET}\n"
 printf "Target: %s\n" "$HOSTNAME"
-printf "Tests:  %d endpoints x 2 protocols (HTTPS + HTTP) = %d tests\n" "$NUM_TESTS" "$((NUM_TESTS * 2))"
+printf "Tests:  %d endpoints over HTTPS and HTTP\n" "$NUM_TESTS"
 echo "============================================================"
 
 for protocol in https http; do
@@ -305,6 +330,9 @@ for protocol in https http; do
   echo "------------------------------------------------------------"
 
   for (( i=0; i<TEST_COUNT; i+=5 )); do
+    if [[ "$protocol" == "http" && "${TESTS[$((i+2))]}" == /.scout/clear-login* ]]; then
+      continue
+    fi
     run_test "$protocol" \
       "${TESTS[$i]}" \
       "${TESTS[$((i+1))]}" \

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { signInToScout, TestUser } from '../helpers/scout-auth';
+import { clearState, signInToScout, TestUser } from '../helpers/scout-auth';
 
 // This proof needs only the Flux auth leg: Keycloak, OAuth2 Proxy and Launchpad.
 // The existing setup creates the same two users used by the full platform suite.
@@ -61,5 +61,18 @@ test.describe('Flux platform authentication', () => {
     const response = await page.reload({ waitUntil: 'domcontentloaded' });
     expect(response?.status()).toBe(200);
     await expect(page.getByText('Admin Tools', { exact: true })).toBeHidden();
+  });
+
+  test('Launchpad clears app logins, but never on the Keycloak host', async ({ page }) => {
+    await signInToScout(page, launchpad, authorizedUser);
+    await page.waitForURL(launchpad);
+    await expect.poll(() => clearState(page), { timeout: 60000 }).toBe('done');
+
+    const keycloak = `https://keycloak.${process.env.SCOUT_HOSTNAME}`;
+    const asLaunchpad = { headers: { Origin: new URL(launchpad).origin } };
+    const clear = await page.request.post(`${keycloak}/.scout/clear-login`, asLaunchpad);
+    expect(clear.status()).toBe(404);
+    expect(clear.headers()).not.toHaveProperty('set-cookie');
+    expect(clear.headers()).not.toHaveProperty('clear-site-data');
   });
 });

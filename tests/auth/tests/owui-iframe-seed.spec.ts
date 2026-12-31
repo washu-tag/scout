@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { test, expect } from '@playwright/test';
+import { appFrame, appUser } from '../helpers/app-user';
 import { KeycloakAdmin } from '../helpers/keycloak-admin';
 import { signInToScout } from '../helpers/scout-auth';
 
@@ -26,13 +27,12 @@ test('new users get iframeSandbox settings enabled', async ({ page }) => {
   // The edge opens chat inside the launchpad (ADR 0042). Open WebUI keeps its sign-in in that frame's
   // cookies, so the settings request is a same-origin fetch from the frame. A sign-in redirect can cut
   // an evaluation off; the poll tries again.
-  const chat = () =>
-    page.frames().find((f) => new URL(f.url() || 'about:blank').host === `chat.${hostname}`);
+  expect(await appUser(page, 'chat')).toBe(username);
 
   await expect
     .poll(
       async () => {
-        const frame = chat();
+        const frame = appFrame(page, 'chat');
         if (!frame) return null;
         return frame
           .evaluate(async () => {

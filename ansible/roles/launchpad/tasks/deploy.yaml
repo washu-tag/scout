@@ -115,6 +115,14 @@
         nextAuthSecret: '{{ launchpad_nextauth_secret }}'
         sessionMaxAge: '{{ keycloak_token_lifespan }}'
         oauth2ProxySignOutUrl: '{{ oauth2_proxy_signout_url }}'
+        clearAppLogins: '{{ launchpad_clear_app_logins | string | lower }}'
+        edgeUserHeader: X-Auth-Request-Preferred-Username
+        jupyterHubs: '{{ launchpad_jupyter_hubs }}'
+        appCookies: '{{ launchpad_app_cookies }}'
+        clearMarkersSince: '{{ launchpad_clear_markers_since }}'
+      clearLoginRoute:
+        enabled: true
+        host: '{{ server_hostname }}'
       ingress:
         enabled: true
         className: traefik

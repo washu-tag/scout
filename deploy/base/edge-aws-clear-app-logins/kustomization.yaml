@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The aws edge of a site that clears app logins (ADR 0051), which a site takes in place of
+# ../edge-aws with a patch on the path of the Flux Kustomization edge-aws (README, "App hosts
+# on aws"). It adds one clear route per app host that ../edge-aws serves and, on each app's
+# own Ingress, a named load balancer group that the clear route can join and the redirect of
+# page loads to the launchpad.
+resources:
+  - ../edge-aws
+  - clear-login-superset.yaml
+  - clear-login-temporal.yaml
+  - clear-login-jupyter.yaml
+  - clear-login-report-viewer.yaml
+patches:
+  - target: { kind: Ingress, name: (superset|temporal|jupyter|report-viewer)-alb }
+    path: open-in-launchpad.yaml
+  - target: { kind: Ingress, name: superset-alb }
+    path: superset-alb.yaml
+  - target: { kind: Ingress, name: temporal-alb }
+    path: temporal-alb.yaml
+  - target: { kind: Ingress, name: jupyter-alb }
+    path: jupyter-alb.yaml
+  - target: { kind: Ingress, name: report-viewer-alb }
+    path: report-viewer-alb.yaml

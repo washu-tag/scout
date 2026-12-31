@@ -20,3 +20,9 @@ cp .env.example .env
 npm install
 npm test
 ```
+
+**Unit tests** of the helpers (no Scout and no browser needed):
+
+```bash
+npm run test:unit
+```

@@ -8,21 +8,23 @@ export function contentSecurityPolicy({
   nonce,
   host,
   dev,
+  clearsAppLogins = false,
 }: {
   nonce: string;
   host: string;
   dev: boolean;
+  clearsAppLogins?: boolean;
 }): string {
   const hostname = host.split(':')[0];
-  const frames = HOSTNAME.test(hostname) ? `https://*.${hostname}` : "'none'";
+  const subdomains = HOSTNAME.test(hostname) ? `https://*.${hostname}` : null;
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    `connect-src 'self'${dev ? ' ws:' : ''}`,
-    `frame-src ${frames}`,
+    `connect-src 'self'${dev ? ' ws:' : ''}${clearsAppLogins && subdomains ? ` ${subdomains}` : ''}`,
+    `frame-src ${subdomains ?? "'none'"}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

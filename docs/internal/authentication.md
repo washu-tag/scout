@@ -8,6 +8,7 @@ This document provides technical details about Scout's authentication and author
   - [Authentication Flow](#authentication-flow)
   - [Subdomain Routing](#subdomain-routing)
   - [Middleware Stack](#middleware-stack)
+  - [App Logins](#app-logins)
 - [Components](#components)
   - [Keycloak](#keycloak)
   - [OAuth2 Proxy](#oauth2-proxy)
@@ -82,7 +83,16 @@ Add this middleware stack to any new service ingress to enable authentication wi
 `oauth2-proxy-error` rewrites every 401 on the route, including the service's own, and serving that sign-in page deletes the user's oauth2-proxy session, logging them out of all of Scout. If a service's frontend handles its own 401s, put those API paths on a separate Ingress with `oauth2-proxy-auth` only:
 
 - MinIO console: `/api/` (the UI reads the JSON 401 to detect a lapsed login)
+- Grafana: `/api/`, `/apis/`; Superset: `/api/`, `/superset/explore_json/`, `/datasource/`, `/tabstateview/`, `/tableschemaview/`; Temporal: `/api/`, `/auth/refresh` (an app page that is still open after its app login ended keeps sending requests, which must not end the Scout sign-in)
 - Open WebUI: `/api/`, `/ollama/`, `/openai/`, `/cache/` (the UI re-runs the OAuth login when its JWT is rejected)
+
+### App Logins
+
+Each app keeps a login of its own in the browser, which can outlive the Scout sign-in (OAuth2 Proxy and Keycloak). The launchpad clears the app logins after its own sign-in when the browser's user has changed, and before it opens a host that it has not cleared for the user (ADR 0051). It does not clear before the sign-in, at Sign out, or when the same user signs in again. A failed clear ends the Scout sign-in, and the page names the hosts; when the launchpad could not tell what to clear, or could not clear a host that has no tile and that the user opens for the first time, the sign-in stays and the page offers a retry. At Sign out the launchpad's server ends the Keycloak session itself. [App Logins on a Shared Browser](../source/operate/inventory.md#app-logins-on-a-shared-browser) says what clearing does not protect against.
+
+To clear an app's login, the launchpad page sends a request to the clear route, the path `/.scout/clear-login` on the app's own host. Traefik sends this path to the launchpad on every host under `server_hostname`, also on every user's notebook host (`<username>.jupyter.{server_hostname}`); the launchpad answers 404 on the hosts of Keycloak and OAuth2 Proxy. The clear route has no middleware: the launchpad accepts a `POST` there only with its own `Origin`, and an answer only expires cookies in the browser that asks. The launchpad chart renders it as an IngressRoute (`clearLoginRoute` in `helm/launchpad/values.yaml`). Its priority is above that of the `open-in-launchpad` IngressRoute, which redirects page loads of an app's host to the launchpad.
+
+A new service needs no launchpad setting when its host is directly under `server_hostname` and its login cookies have `Path=/` and no `Domain` other than the service's own host; the launchpad clears a host without a tile when it opens that host. One case needs a value of the launchpad chart: a login cookie with a `Path` other than `/` and no `Domain` goes into `auth.appCookies` (Ansible: `launchpad_app_cookies`). The launchpad cannot clear any other login cookie, such as one with `Domain={server_hostname}`. JupyterHub runs with `cookie_host_prefix_enabled` (on aws only while the site clears app logins), which gives every login cookie of the hub and of a notebook server the path `/`.
 
 ## Components
 
@@ -368,7 +378,7 @@ Drives Chromium through the full OAuth2 Proxy → Keycloak sign-in flow, authent
 ```bash
 cd tests/auth
 cp .env.example .env
-# Edit .env — set SCOUT_HOSTNAME and KEYCLOAK_ADMIN_PASSWORD at minimum
+# Edit .env — set SCOUT_HOSTNAME and KEYCLOAK_ADMIN_PASSWORD, and AUTH_TEST_SUBDOMAINS to the site's apps
 npm install
 ```
 
@@ -378,6 +388,7 @@ npm install
 | `KEYCLOAK_ADMIN_USER` | No | Keycloak admin username (default: `admin`) |
 | `KEYCLOAK_ADMIN_PASSWORD` | Yes | Keycloak admin password |
 | `WORKERS` | No | Parallel Playwright workers (default: `1`) |
+| `AUTH_TEST_SUBDOMAINS` | For two specs | The apps this site runs, comma-separated (e.g., `superset,jupyter,grafana,temporal`). Unset, the two-users and browser-restart specs fail at the start, and the other specs test every app. |
 | `TEST_USER_PASSWORD` | Yes | Shared password for ephemeral test users |
 | `UNAUTHORIZED_USER_*` | No | Username, email, first/last name for the unauthorized test user (all have defaults). Username and email must be unique across the Keycloak realm. |
 | `AUTHORIZED_USER_*` | No | Username, email, first/last name for the authorized test user (all have defaults). Username and email must be unique across the Keycloak realm. |
@@ -405,6 +416,8 @@ Install the [Playwright Test for VS Code](https://playwright.dev/docs/getting-st
 **Unauthorized User** — signs in as a user with no `scout-user` group membership. All protected services/paths return 403 (Access Pending).
 
 **Authorized Non-Admin User** — signs in as a user in `scout-user` group (no admin roles) and verifies restrictions on admin-only pages.
+
+**Two users in one browser** (`app-login-follows-sign-in.spec.ts`) — a second user signs in after the first one signed out, let the sign-in expire or restarted the browser, and every app must show the second user. The spec creates its own users: `app-login-admin` and `app-login-next`, both members of `scout-admin`, and `app-login-member`. The spec removes the users' passwords and groups when it ends, and the global setup and teardown remove them too, so users that a killed run left enabled stay enabled only until the next run of any spec starts. Their password is a random one of each run. A failed notebook test leaves the notebook server of `app-login-admin` running. From the machine that runs the browser, the host of every launchpad tile must resolve, also the host of a tile whose app is not installed, and so must each user's notebook host (`<username>.jupyter.<hostname>`): the launchpad ends the sign-in when it cannot clear a host. The tests of this spec run in one worker also when `WORKERS` is above 1.
 
 #### Test Infrastructure
 

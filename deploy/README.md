@@ -46,6 +46,14 @@ dependency graphs; the full-platform CI cutover from Ansible is still pending. S
   `scout_env` and rejects either unless it follows the rule in
   `ansible/roles/scout_common/tasks/site_names.yaml`; an omitted or empty
   `product_name` is XNAT, and an omitted `launchpad_show_developer_credit` is true.
+  `launchpad_clear_app_logins` (`"true"` or `"false"`) makes the launchpad clear the
+  apps' own logins from a browser after a sign-in by another user (ADR 0051); an omitted
+  one is true on-prem and false on aws, where a site first takes the edge with the clear
+  routes ([App hosts on aws](#app-hosts-on-aws)). `gen_cluster_vars.py` rejects any other
+  value; in a `cluster-vars` written by hand, a wrong one can stop JupyterHub on aws.
+  A site's own app with a second JupyterHub, a login cookie on a path of its own, or, on aws,
+  no tile is listed in the values of the
+  `launchpad` HelmRelease ([App Logins on a Shared Browser](../docs/source/operate/inventory.md#app-logins-on-a-shared-browser)).
   `keycloak_fragment_reconciler_offered_app_views` is the app views every Pluggable
   App's principal may read: `ALL`, which Ansible defaults to, a
   comma-separated list, or empty for none. It is a cluster-var because it is site
@@ -143,6 +151,115 @@ This cluster-scoped policy requires Kubernetes' `admissionregistration.k8s.io/v1
 that starts with SOPS ciphertext. It supplements `spec.decryption`; it does not
 decrypt data or supply an age key. For the observed controller behavior and the CI
 negative case, see [integration tests](../docs/internal/integration_tests.md#sops-admission-guard).
+
+### App hosts on aws
+
+An aws site keeps its edge as it is: `base/edge-aws` is unchanged, and the launchpad clears
+no app login unless the site sets `launchpad_clear_app_logins`. A site that wants clearing
+(ADR 0051) first takes `base/edge-aws-clear-app-logins` in place of `base/edge-aws`, then
+sets the key.
+
+An app host is a host under `server_hostname` that serves one app; this artifact serves
+`superset`, `temporal`, `jupyter` and `report-viewer` there. The directory gives each:
+
+- **A clear route:** an Ingress in the launchpad's namespace, the clear Ingress, which sends
+  the path `/.scout/clear-login` of the app host to the launchpad without a sign-in. It
+  must be on the load balancer of the app's own Ingress, before the app's rules.
+- **The redirect of page loads to the launchpad** (ADR 0042), on the app's own Ingress, so
+  that the launchpad clears the host before the app opens. A load balancer rule takes five
+  condition values, so the redirect is three rules, and each names its host. A rule before
+  them keeps the load balancer's sign-in callback, `/oauth2/idpresponse`.
+- **A named load balancer group** on the app's own Ingress, because a clear Ingress can join
+  only a group that has a name, and the IngressClass from the `cluster-vars` key
+  `superset_alb_class`, `temporal_alb_class`, `jupyter_alb_class` or
+  `report_viewer_alb_class`. A missing or empty key is `alb`; `gen_cluster_vars.py` does
+  not write these keys, so a site adds one by hand.
+
+Tested on real load balancers of EKS Auto Mode (ADR 0051), with HTTPS, the OIDC sign-in and a
+site's own Ingresses: the two-user browser test passes, the load balancer cookies are gone
+after a clear, and the load balancer follows `alb.ingress.kubernetes.io/group.order`, so the
+rule of a clear Ingress comes before the app's. Not tested on a real load balancer: this
+edge's own files with their three host-named redirect rules, and standard EKS. Sites have run
+a redirect of two rules without a host name, with each app on a load balancer of its own.
+Keep clearing off on an aws site until the two-user test has passed there.
+
+Where the group comes from depends on the controller. On **EKS Auto Mode**
+(`eks.amazonaws.com/alb`) only `group.name` in the IngressClassParams of the Ingress's
+IngressClass sets it. On **standard EKS** (the AWS Load Balancer Controller,
+`ingress.k8s.aws/alb`) the annotation `alb.ingress.kubernetes.io/group.name` sets it when
+the IngressClassParams has no `group.name`.
+
+What a site prepares:
+
+- **A load balancer group for each app host.**
+  - The IngressClassParams of `alb` sets `group.name`: nothing to do. Every Ingress of the
+    class shares one load balancer.
+  - Standard EKS without it: nothing to do. The annotations name the groups:
+    `<alb_group_name>` for Superset, as for the launchpad and Keycloak (`scout-superset`
+    when the key is empty), and `<alb_group_name>-<app>` for the other three, each on a
+    load balancer of its own.
+  - EKS Auto Mode without it: create one IngressClass with one IngressClassParams for each
+    app host, and name it in the app's key. Copy the whole `spec` of the IngressClassParams
+    of `alb` and add a `group.name` that no other IngressClassParams uses. Scout's
+    Ingresses carry no annotation for the scheme, the subnets or the allowed source
+    addresses, so a copy with only `group.name` can make the app unreachable, or reachable
+    from addresses that the site shuts out.
+- **A maintenance window where a host moves to a new load balancer.** The host is
+  unreachable until the new load balancer is ready and the DNS record points to it. On
+  standard EKS without `group.name` in the IngressClassParams, Temporal, JupyterHub and the
+  report viewer move, because their Ingresses had no group, and Superset moves when `alb_group_name` is empty. On EKS Auto Mode
+  a host moves when the site names a new IngressClass for it. Otherwise no host moves.
+- **A clear route for every app host**, also of an app without a tile, such as one that only
+  opens inside another app: the load balancer signs in on its host too. For an app host
+  whose Ingress the site creates itself, such as Grafana or a Pluggable App, give that Ingress a named group and the redirect
+  (`superset-alb.yaml` and `open-in-launchpad.yaml` in the directory), then copy
+  `clear-login-superset.yaml` with a new name, the app's host, IngressClass, group and
+  certificate. Keep its `pathType: Exact`. An admission policy that lists IngressClass
+  names or requires a sign-in on public Ingresses must accept the new classes and the
+  clear Ingresses, which carry the label `launchpad.scout.xnat.org/clear-login`. List a
+  host without a tile, a second JupyterHub and the cookies that need an entry in the
+  launchpad's values
+  ([App Logins on a Shared Browser](../docs/source/operate/inventory.md#app-logins-on-a-shared-browser)).
+
+A site switches on in two steps, in this order:
+
+1. **The edge.** In the root that reconciles `./modes/aws`, patch the Flux Kustomization
+   `edge-aws`:
+
+   ```yaml
+   patches:
+     - target: { kind: Kustomization, name: edge-aws }
+       patch: |
+         - op: replace
+           path: /spec/path
+           value: ./base/edge-aws-clear-app-logins
+   ```
+
+   A site that already adds a callback rule or a deep-link redirect to one of the four
+   Ingresses with a patch of its own removes that patch in the same commit: the directory
+   brings both. Then, for each app host,
+   `curl -X POST -H "Origin: https://<server_hostname>" https://<app host>/.scout/clear-login`
+   must answer `{"cleared":true}`.
+2. **The launchpad.** Set `launchpad_clear_app_logins: "true"` in `cluster-vars`. JupyterHub
+   then restarts with login cookies that the launchpad can clear. All notebook servers share
+   the hub's host on aws, so the browser also sends the hub's login cookie to another user's
+   notebook server when a user opens a page of it, and the owner of that server can read it.
+
+   The launchpad and JupyterHub restart separately, and the launchpad cannot clear a JupyterHub
+   login from before the restart. Until JupyterHub and each running notebook server have
+   restarted, the next user of a browser can open them as the earlier user, unless the earlier
+   user's Keycloak session ended some minutes before, as after Sign out. Wait for the restart of
+   the hub, then stop the running notebook servers, which ends the work in them:
+   `kubectl delete pod -n <scout_analytics_namespace> -l component=singleuser-server`.
+
+With only step 1, the launchpad clears nothing, which is harmless. With only step 2, the
+clear of an app host fails, so every user who loads the launchpad is signed out with the
+notice that names the host.
+
+A site switches off in the reverse order: first the key back to `"false"`, after which the
+next user of a browser can again open an app as the earlier user, then the patch. Flux then
+removes the clear Ingresses and returns the Ingresses of the four apps to
+`base/edge-aws`, which moves back a host that moved.
 
 ## Report viewer site values
 `report-viewer-site-values` holds chart values (`helm/report-viewer/values.yaml`) for the

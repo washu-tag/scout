@@ -1,5 +1,6 @@
 import ShellClient from '@/components/shell/ShellClient';
 import { requestModel, requestOrigin, unframedHosts } from '@/lib/catalog/request';
+import { clearsAppLogins } from '@/lib/clearMarker';
 import { shellSections } from '@/lib/catalog/shell';
 import { getDocsUrl } from '@/lib/docsUrl';
 import { notificationsEnabled } from '@/lib/notifications/settings';
@@ -16,6 +17,7 @@ export default async function ShellLayout({ children }: { children: React.ReactN
       siteName={siteName()}
       docsUrl={getDocsUrl()}
       notices={notificationsEnabled()}
+      clearsAppLogins={clearsAppLogins()}
     >
       {children}
     </ShellClient>

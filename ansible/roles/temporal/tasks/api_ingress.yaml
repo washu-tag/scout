@@ -1,0 +1,34 @@
+---
+# Without oauth2-proxy-error, which would turn the app's own 401 into the sign-in page and end
+# the Scout sign-in (ADR 0051). The auth check stays.
+# Without its own OIDC login the UI has no auth middlewares, so it needs no second route. The
+# switch is read as in values.yaml.j2.
+- name: Route Temporal's background requests
+  kubernetes.core.k8s:
+    state: "{{ 'present' if temporal_oidc_enabled else 'absent' }}"
+    definition:
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: temporal-web-api
+        namespace: '{{ scout_extractor_namespace }}'
+        annotations:
+          traefik.ingress.kubernetes.io/router.middlewares: >-
+            kube-system-oauth2-proxy-auth@kubernetescrd,
+            kube-system-security-headers@kubernetescrd
+      spec:
+        ingressClassName: traefik
+        rules:
+          - host: 'temporal.{{ server_hostname }}'
+            http:
+              paths:
+                - path: /api/
+                  pathType: Prefix
+                  backend: &temporal
+                    service:
+                      name: temporal-web
+                      port:
+                        number: 8080
+                - path: /auth/refresh
+                  pathType: Prefix
+                  backend: *temporal
