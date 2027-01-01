@@ -1,0 +1,31 @@
+---
+- name: Deploy the Jupyter server lifetime service
+  when: jupyter_server_lifetime_enabled | bool
+  block:
+    - name: Parse Helm values
+      ansible.builtin.set_fact:
+        jupyter_server_lifetime_helm_values: "{{ lookup('template', 'values.yaml.j2') | from_yaml }}"
+
+    - name: Deploy the Jupyter server lifetime service
+      ansible.builtin.include_role:
+        name: scout_common
+        tasks_from: deploy_helm_chart
+      vars:
+        helm_chart_name: jupyter-server-lifetime
+        helm_chart_ref: '{{ jupyter_server_lifetime_helm_chart_ref }}'
+        helm_chart_namespace: '{{ jupyter_namespace }}'
+        helm_chart_values_files:
+          - '{{ scout_repo_dir }}/helm/jupyter-server-lifetime/values.yaml'
+        helm_chart_values: '{{ jupyter_server_lifetime_helm_values }}'
+
+# Servers keep running and are left to the idle culler. The notice client's Secret
+# carries Helm's keep policy and stays.
+- name: Remove the Jupyter server lifetime service
+  when: not (jupyter_server_lifetime_enabled | bool)
+  ansible.builtin.include_role:
+    name: scout_common
+    tasks_from: deploy_helm_chart
+  vars:
+    helm_chart_name: jupyter-server-lifetime
+    helm_chart_namespace: '{{ jupyter_namespace }}'
+    helm_chart_state: absent
