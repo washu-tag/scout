@@ -255,6 +255,7 @@ the ADR itself before changing anything it covers.
 - **0050** managed Valkey in aws — aws mode uses the site's ElastiCache instead of in-cluster Valkey, and consumers find Valkey through cluster-vars. Read before connecting a service to Valkey or changing how Valkey is deployed
 - **0051** XNAT access from notebook servers — research-zone servers get an XNAT alias token for their user, revoked at stop, and only they can reach XNAT. Read before changing how notebook servers sign in to XNAT or which servers can reach it
 - **0052** Server lifetime — a separate service stops each Code server at the time picked on the spawn page and sends bell notices, and the launchpad reaches it with the user's own token. Read before changing how Code servers are stopped or the launchpad's server controls
+- **0053** XNAT projects in notebook servers — the hub asks the XNAT JupyterHub plugin what to mount, as the user, and mounts it read-only from a site-supplied archive claim. Read before changing how notebook servers get XNAT data or giving XNAT any access to the hub
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
 is `docs/internal/gitops-implementation-plan.md`.

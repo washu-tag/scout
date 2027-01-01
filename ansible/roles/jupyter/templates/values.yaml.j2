@@ -178,7 +178,13 @@ hub:
       import sys
       sys.path.insert(0, "/usr/local/etc/jupyterhub/scout")
       import xnat_hooks
-      xnat_hooks.install(c, xnat_url={{ ('http://xnat.' ~ xnat_namespace ~ '.svc') | to_json }})
+      xnat_hooks.install(
+          c,
+          xnat_url={{ ('http://xnat.' ~ xnat_namespace ~ '.svc') | to_json }},
+          archive={{ jupyter_xnat_archive_path | to_json }},
+          claim={{ jupyter_xnat_archive_claim | to_json }},
+          profiles={{ jupyter_xnat_archive_profiles | to_json }},
+      )
 {% endif %}
   config:
     Authenticator:
@@ -342,6 +348,16 @@ singleuser:
             codex_key_hook='[ -r /opt/scout/gateway-key/codex-key.sh ] && . /opt/scout/gateway-key/codex-key.sh'
             if ! grep -qsF "$codex_key_hook" /home/$NB_USER/.bashrc; then
               printf '\n%s\n' "$codex_key_hook" >> /home/$NB_USER/.bashrc
+            fi
+
+            if [ -n "$XNAT_DATA" ]; then
+              printf '{"folders": [{"path": "/home/%s", "name": "Home"}, {"path": "%s/projects", "name": "XNAT"}], "settings": {"files.watcherExclude": {"%s/projects/**": true}}}\n' "$NB_USER" "$XNAT_DATA" "$XNAT_DATA" > "$CODE_WORKINGDIR"
+              chown $NB_USER:$NB_GID "$CODE_WORKINGDIR"
+            fi
+            # code-server reopens the workspace it remembers over the one it is started with.
+            code_settings=/home/$NB_USER/.local/share/code-server/coder.json
+            if [ -n "$XNAT_DATA" ] || grep -qs 'XNAT.code-workspace' "$code_settings"; then
+              rm -f "$code_settings"
             fi
 
             # #496: surface branding into ~/.jupyter/custom via symlink instead

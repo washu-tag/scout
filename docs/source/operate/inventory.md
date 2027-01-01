@@ -1474,6 +1474,13 @@ xnat_smtp_port: '1025'
 
 `xnat_namespace` is independent of the six consolidated `scout_*_namespace` variables — XNAT runs in its own namespace.
 
+Research notebook servers can mount every XNAT project their user can read, read-only, under `/data/projects`. This is off by default. It needs a release of the [XNAT JupyterHub plugin](https://github.com/NrgXnat/xnat-jupyterhub-plugin) with the mounts endpoint installed in XNAT, and `jupyter_xnat_archive_claim` set to a PVC in the Jupyter namespace that has XNAT's archive at its root. Scout doesn't make that claim yet; how sites supply shared archive storage is still open ([#1112](https://github.com/washu-tag/scout/issues/1112)). If only some nodes can reach the archive, list the profiles that run there in `jupyter_xnat_archive_profiles`. The hub asks the plugin what to mount as the user, so a user who has never opened XNAT, or an XNAT that is down, still gets a server, just without XNAT data.
+
+```yaml
+jupyter_xnat_archive_claim: xnat-archive
+jupyter_xnat_archive_profiles: [xnat-cpu]
+```
+
 #### Data Explorer (optional)
 
 Data Explorer browses XNAT projects, subjects, sessions and scans, finds sessions, and works through them in worklists. It is gated by `enable_data_explorer` (default `false`), needs `enable_xnat`, and is deployed with `make install-data-explorer` (or as part of `make all`). Shared worklists live in a database on the platform Postgres, which needs a password:

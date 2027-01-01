@@ -88,6 +88,10 @@ for your account in `XNAT_USER` and `XNAT_PASS`, so xnatpy connects without your
 `xnat.connect(os.environ["XNAT_HOST"], user=os.environ["XNAT_USER"],
 password=os.environ["XNAT_PASS"])`. The token stops working when your server stops.
 
+If your site has set it up, the XNAT projects you can read are also mounted read-only
+under `/data/projects`, and VS Code shows them next to your home directory. Open XNAT in
+your browser once first, so it creates your account, then restart your server.
+
 The Claude Code extension, the Claude Code CLI (`claude`), and the
 [Codex CLI](https://github.com/openai/codex) (`codex`) are preinstalled. Point them at
 an LLM gateway your organization provides. Their settings live in your home directory,
