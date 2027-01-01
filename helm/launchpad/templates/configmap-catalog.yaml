@@ -5,7 +5,7 @@
 #
 # Only what the launchpad itself owns lives here: the sections other
 # components put chips into (core, imaging, admin, and the default, more),
-# the chips that point at platform-wide services (Analytics, Notebooks), and
+# the chips that point at platform-wide services (Analytics, Code), and
 # the launchpad's own Users console.
 # Every other chip ships with its owning component as a labelled ConfigMap in
 # that component's namespace — the same schema, discovered by the sidecar.
@@ -46,10 +46,10 @@ data:
         link: { subdomain: superset }
         group: core
         weight: 20
-      - id: notebooks
-        title: Notebooks
-        description: Interactive data analysis and coding with Jupyter
-        icon: python
+      - id: code
+        title: Code
+        description: Interactive data analysis and coding
+        icon: code
         tone: indigo
         link: { subdomain: jupyter }
         crossOriginClipboard: true

@@ -65,7 +65,7 @@ The Lake service provides the data storage foundation for Scout using a medallio
 - **[MinIO](https://min.io/)**: S3-compatible distributed object storage for data persistence
 - **[Delta Lake](https://delta.io/)**: Lakehouse storage format providing ACID transactions, versioning, and time travel
 - **[Hive Metastore](https://hive.apache.org/)**: Centralized metadata catalog for table schemas and partitions
-- **[Trino](https://trino.io/)**: Distributed SQL query engine connecting user services (Superset, Notebooks, Chat) to the data lake
+- **[Trino](https://trino.io/)**: Distributed SQL query engine connecting user services (Superset, JupyterHub, Chat) to the data lake
 
 **Access:** Administrators can access the MinIO web console to view buckets, objects, and storage metrics.
 

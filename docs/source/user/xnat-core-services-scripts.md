@@ -7,7 +7,7 @@ back. It uses your permissions there: it can do whatever you can do in its web i
 nothing more.
 
 This page covers imaging data only. For report data, query the data lake from a notebook with the
-`scout` package; see [Notebooks](quickstart.md#notebooks) in the quickstart.
+`scout` package; see {ref}`Code <notebooks>` in the quickstart.
 
 ## Before You Start
 

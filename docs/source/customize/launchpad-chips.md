@@ -319,18 +319,19 @@ see is exactly what renders:
 | ![beaker](../images/launchpad/icons/beaker.svg) | `beaker` | ![bell](../images/launchpad/icons/bell.svg) | `bell` | ![book-open](../images/launchpad/icons/book-open.svg) | `book-open` |
 | ![calendar](../images/launchpad/icons/calendar.svg) | `calendar` | ![chart](../images/launchpad/icons/chart.svg) | `chart` | ![chart-bar](../images/launchpad/icons/chart-bar.svg) | `chart-bar` |
 | ![chat](../images/launchpad/icons/chat.svg) | `chat` | ![clipboard-check](../images/launchpad/icons/clipboard-check.svg) | `clipboard-check` | ![clock](../images/launchpad/icons/clock.svg) | `clock` |
-| ![cloud](../images/launchpad/icons/cloud.svg) | `cloud` | ![cog](../images/launchpad/icons/cog.svg) | `cog` | ![collection](../images/launchpad/icons/collection.svg) | `collection` |
-| ![cube](../images/launchpad/icons/cube.svg) | `cube` | ![database](../images/launchpad/icons/database.svg) | `database` | ![docker](../images/launchpad/icons/docker.svg) | `docker` |
-| ![document-text](../images/launchpad/icons/document-text.svg) | `document-text` | ![download](../images/launchpad/icons/download.svg) | `download` | ![external-link](../images/launchpad/icons/external-link.svg) | `external-link` |
-| ![eye](../images/launchpad/icons/eye.svg) | `eye` | ![film](../images/launchpad/icons/film.svg) | `film` | ![folder](../images/launchpad/icons/folder.svg) | `folder` |
-| ![github](../images/launchpad/icons/github.svg) | `github` | ![globe](../images/launchpad/icons/globe.svg) | `globe` | ![grafana](../images/launchpad/icons/grafana.svg) | `grafana` |
-| ![heart](../images/launchpad/icons/heart.svg) | `heart` | ![jupyter](../images/launchpad/icons/jupyter.svg) | `jupyter` | ![key](../images/launchpad/icons/key.svg) | `key` |
-| ![kubernetes](../images/launchpad/icons/kubernetes.svg) | `kubernetes` | ![lightning-bolt](../images/launchpad/icons/lightning-bolt.svg) | `lightning-bolt` | ![link](../images/launchpad/icons/link.svg) | `link` |
-| ![mail](../images/launchpad/icons/mail.svg) | `mail` | ![minio](../images/launchpad/icons/minio.svg) | `minio` | ![photograph](../images/launchpad/icons/photograph.svg) | `photograph` |
-| ![postgresql](../images/launchpad/icons/postgresql.svg) | `postgresql` | ![puzzle](../images/launchpad/icons/puzzle.svg) | `puzzle` | ![python](../images/launchpad/icons/python.svg) | `python` |
-| ![search](../images/launchpad/icons/search.svg) | `search` | ![server](../images/launchpad/icons/server.svg) | `server` | ![shield-check](../images/launchpad/icons/shield-check.svg) | `shield-check` |
-| ![sparkles](../images/launchpad/icons/sparkles.svg) | `sparkles` | ![table](../images/launchpad/icons/table.svg) | `table` | ![temporal](../images/launchpad/icons/temporal.svg) | `temporal` |
-| ![terminal](../images/launchpad/icons/terminal.svg) | `terminal` | ![upload](../images/launchpad/icons/upload.svg) | `upload` | ![user-group](../images/launchpad/icons/user-group.svg) | `user-group` |
+| ![cloud](../images/launchpad/icons/cloud.svg) | `cloud` | ![code](../images/launchpad/icons/code.svg) | `code` | ![cog](../images/launchpad/icons/cog.svg) | `cog` |
+| ![collection](../images/launchpad/icons/collection.svg) | `collection` | ![cube](../images/launchpad/icons/cube.svg) | `cube` | ![database](../images/launchpad/icons/database.svg) | `database` |
+| ![docker](../images/launchpad/icons/docker.svg) | `docker` | ![document-text](../images/launchpad/icons/document-text.svg) | `document-text` | ![download](../images/launchpad/icons/download.svg) | `download` |
+| ![external-link](../images/launchpad/icons/external-link.svg) | `external-link` | ![eye](../images/launchpad/icons/eye.svg) | `eye` | ![film](../images/launchpad/icons/film.svg) | `film` |
+| ![folder](../images/launchpad/icons/folder.svg) | `folder` | ![github](../images/launchpad/icons/github.svg) | `github` | ![globe](../images/launchpad/icons/globe.svg) | `globe` |
+| ![grafana](../images/launchpad/icons/grafana.svg) | `grafana` | ![heart](../images/launchpad/icons/heart.svg) | `heart` | ![jupyter](../images/launchpad/icons/jupyter.svg) | `jupyter` |
+| ![key](../images/launchpad/icons/key.svg) | `key` | ![kubernetes](../images/launchpad/icons/kubernetes.svg) | `kubernetes` | ![lightning-bolt](../images/launchpad/icons/lightning-bolt.svg) | `lightning-bolt` |
+| ![link](../images/launchpad/icons/link.svg) | `link` | ![mail](../images/launchpad/icons/mail.svg) | `mail` | ![minio](../images/launchpad/icons/minio.svg) | `minio` |
+| ![photograph](../images/launchpad/icons/photograph.svg) | `photograph` | ![postgresql](../images/launchpad/icons/postgresql.svg) | `postgresql` | ![puzzle](../images/launchpad/icons/puzzle.svg) | `puzzle` |
+| ![python](../images/launchpad/icons/python.svg) | `python` | ![search](../images/launchpad/icons/search.svg) | `search` | ![server](../images/launchpad/icons/server.svg) | `server` |
+| ![shield-check](../images/launchpad/icons/shield-check.svg) | `shield-check` | ![sparkles](../images/launchpad/icons/sparkles.svg) | `sparkles` | ![table](../images/launchpad/icons/table.svg) | `table` |
+| ![temporal](../images/launchpad/icons/temporal.svg) | `temporal` | ![terminal](../images/launchpad/icons/terminal.svg) | `terminal` | ![upload](../images/launchpad/icons/upload.svg) | `upload` |
+| ![user-group](../images/launchpad/icons/user-group.svg) | `user-group` |  |  |  |  |
 
 <!-- generated:icons:end -->
 
