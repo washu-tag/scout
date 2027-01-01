@@ -160,6 +160,29 @@ jupyter_interfaces:
         kubespawner_override:
           default_url: '/terminal/'
 
+# Added to every profile where XNAT is enabled: the zone the server's queries read, and
+# whether it gets an XNAT token. Elsewhere servers read the clinical zone. A choice's
+# description shows under the list while it is picked.
+jupyter_zones:
+  zone:
+    display_name: 'Data'
+    choices:
+      research:
+        display_name: 'Research'
+        description: 'Query access to XNAT image sessions, scans and DICOM headers.'
+        default: true
+        kubespawner_override:
+          environment:
+            SCOUT_ZONE: research
+      clinical:
+        display_name: 'Clinical'
+        description: 'Query access to radiology reports.'
+        kubespawner_override:
+          environment:
+            SCOUT_ZONE: clinical
+            # Null removes it, so clinical sessions have no XNAT address by default.
+            XNAT_HOST: null
+
 # The Server lifetime choices offered with every profile when the Jupyter server lifetime
 # service is on. Each key is the duration, like 30m, 8h or 7d, and one choice is the
 # default. A profile's own profile_options.stop_after choices replace these rather than merge.

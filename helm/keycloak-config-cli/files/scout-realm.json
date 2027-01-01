@@ -429,6 +429,11 @@
         "webOrigins": [
           "https://jupyter.$(env:server_hostname)"
         ],
+        {{- /* The hub exchanges the user's token for one addressed to XNAT
+            to get the user an XNAT token for their notebook server. */}}
+        "attributes": {
+          "standard.token.exchange.enabled": "{{ .Values.enableXnat | toString }}"
+        },
         {{- /* trino-audience scope adds aud=trino to access tokens so notebooks
             can forward the user's JupyterHub token directly to Trino (JWT
             pass-through, ADR 0022). The notebook pod never holds the token
@@ -466,7 +471,8 @@
           "address",
           "phone",
           "organization",
-          "offline_access"
+          "offline_access"{{- if eq (.Values.enableXnat | toString) "true" }},
+          "xnat-audience"{{- end }}
         ]
       },
       {

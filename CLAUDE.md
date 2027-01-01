@@ -253,6 +253,7 @@ the ADR itself before changing anything it covers.
 - **0048** site groups — a site declares its own Keycloak groups in inventory, and admins add and remove their members in the launchpad user console. Read before adding a group that grants access, or changing which groups the user console can manage
 - **0049** XNAT accounts follow Keycloak approval — the role reconciler creates, disables and enables XNAT accounts so that each is enabled while its user is an enabled approved Scout user. Read before changing when XNAT accounts are created, disabled or enabled
 - **0050** managed Valkey in aws — aws mode uses the site's ElastiCache instead of in-cluster Valkey, and consumers find Valkey through cluster-vars. Read before connecting a service to Valkey or changing how Valkey is deployed
+- **0051** XNAT access from notebook servers — research-zone servers get an XNAT alias token for their user, revoked at stop, and only they can reach XNAT. Read before changing how notebook servers sign in to XNAT or which servers can reach it
 - **0052** Server lifetime — a separate service stops each Code server at the time picked on the spawn page and sends bell notices, and the launchpad reaches it with the user's own token. Read before changing how Code servers are stopped or the launchpad's server controls
 
 For 0030/0031 start with `docs/internal/adr/0030-0031-tldr.md`; the phased migration plan
