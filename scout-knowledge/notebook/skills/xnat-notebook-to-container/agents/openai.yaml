@@ -1,0 +1,4 @@
+interface:
+  display_name: 'XNAT notebook to container'
+  short_description: 'Turn an XNAT Jupyter notebook into a Container Service image and command.json'
+  default_prompt: 'Use $xnat-notebook-to-container to turn this notebook into an XNAT Container Service image and command.json.'
