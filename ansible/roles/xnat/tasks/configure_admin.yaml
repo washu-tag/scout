@@ -1,0 +1,19 @@
+---
+# XNAT expires local passwords, by default a year after they are set, and then
+# redirects the account's API calls to its change-password page. The role calls
+# the API as admin, so admin holds XNAT's non_expiring role.
+
+- name: Wait for the XNAT REST API to answer
+  ansible.builtin.include_tasks: wait_for_api.yaml
+
+- name: Read admin's XNAT roles
+  ansible.builtin.include_tasks: xnat_api.yaml
+  vars:
+    _xnat_api_requests: [{ label: admin roles, method: GET, path: /xapi/users/admin/roles }]
+
+- name: Grant admin the non_expiring role
+  when: "'non_expiring' not in (_xnat_api_responses.results[0].stdout.split('\n', 1) | last | from_json)"
+  ansible.builtin.include_tasks: xnat_api.yaml
+  vars:
+    _xnat_api_requests:
+      [{ label: admin non_expiring role, method: PUT, path: /xapi/users/admin/roles/non_expiring }]
